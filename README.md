@@ -57,19 +57,19 @@ there.
 
 ## Buttons
 
-The buttons are A, B and C along the bottom and UP and DOWN on the right. They
-do what the buttons in the same places do on the 2026 badge (Left, Right,
-Select).
+The buttons are A, B and C along the bottom and UP and DOWN on the right. As
+in the badge's own apps, A is left, B is select and C is right.
 
 | Button | Main screen | Settings |
 | --- | --- | --- |
-| A | One hour (or day) back; hold to scroll. On the first slot: tap to switch hourly / daily, hold 1 s to refresh | Back; on a value row, the previous value |
-| B | One hour (or day) ahead; hold to scroll | Open or choose; on a value row, the next value |
-| C | Open the settings | Done: save and close, from any screen |
+| A | One hour (or day) back; hold to scroll. On the first slot, hold 1 s to refresh | On a value row, the previous value. In a submenu, back |
+| B | Tap: switch hourly / daily. Hold 1 s: open the settings | Tap: choose the row. Hold 1 s: back; on the first screen, save and close |
+| C | One hour (or day) ahead; hold to scroll | On a value row, the next value. Elsewhere, open or choose |
 | UP / DOWN | Switch location. Hold 1 s: auto switch in that direction (AUTO in the header, a bar counts to the next switch); press again to stop | Choose a row (hold to scroll) |
 | HOME | Back to the badge menu | |
 
-The settings screens label A, B and C right above the buttons.
+The settings screens label A, B and C right above the buttons, and show what
+holding B does at the top right.
 
 ## Settings
 
@@ -110,7 +110,7 @@ seconds); it does nothing else.
 | Units | °C / °F | °C / °F |
 | 12h clock, screenshot | Yes | No (24h) |
 | Light theme, bedtime mode | No | Yes |
-| Settings | Select opens, Left goes back | C opens and always closes; B opens submenus, A goes back |
+| Settings | Select opens, Left goes back | Hold B to open and to go back; C chooses, A goes back in submenus |
 
 ## How it works
 

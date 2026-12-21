@@ -389,13 +389,15 @@ def _chevron(x, y, direction):
 # ---- menus ------------------------------------------------------------------------
 
 def menu(view):
-    """A scrolling list: view = {title, right, rows: [(label, value)], selected, hint}."""
+    """A scrolling list: view = {title, hint, rows: [(label, value)], selected, keys}."""
     screen.brush = BG
     screen.clear()
     h = line_height()
-    text(fit(view["title"], 100), 5, 3, TEXT)
-    if view.get("right"):
-        text(view["right"], W - 5, 3, MUTED, "right")
+    text(fit(view["title"], 80), 5, 3, TEXT)
+    if view.get("hint"):
+        # how to leave this screen, small at the top right
+        with small_font():
+            text(view["hint"], W - 5, 5, MUTED, "right")
     top, row_h = 20, h + 5
     keys_y = H - h - 5           # key labels, with a small arrow under each
     visible = max(1, (keys_y - 2 - top) // row_h)

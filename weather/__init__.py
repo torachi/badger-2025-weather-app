@@ -49,6 +49,7 @@ GEO_EVERY_MS = 6 * 60 * 60 * 1000
 RETRY_MS = (60_000, 120_000, 300_000)
 STRIP_SLOTS = 4
 HOLD_REFRESH_MS = 1000  # hold A this long on the first hour to refresh
+HOLD_SETTINGS_MS = 1000 # hold B this long to open the settings
 WAKE_MS = 30_000        # a button press brightens the bedtime screen this long
 
 # ---- saved state ------------------------------------------------------------------
@@ -128,7 +129,8 @@ auto_dir = 0             # 0 off, -1 (UP) or 1 (DOWN)
 next_cycle = 0           # ticks of the next automatic switch
 current_mode = None
 backlight = None
-_first_slot_press = False   # A went down on the first slot: tap toggles, hold refreshes
+_first_slot_press = False   # A went down on the first slot: hold refreshes
+_b_press = False            # B is down: tap switches hourly / daily, hold opens settings
 
 
 def locations():
@@ -264,9 +266,6 @@ def build_view(ticks):
 
 # ---- display mode ------------------------------------------------------------------
 
-MODE_NAMES = {mode.LIGHT: "Light", mode.DARK: "Dark", mode.SLEEP: "Bedtime"}
-
-
 def home_record():
     """The forecast whose time zone and sun set light / dark / bedtime: where
     the badge is (Here), not whichever city is on screen. With Location off,
@@ -315,8 +314,9 @@ def switch_location(step):
 
 
 def main_input(ticks):
-    global first, next_refresh, menu, _first_slot_press, auto_dir, next_cycle
+    global first, next_refresh, menu, _first_slot_press, _b_press, auto_dir, next_cycle
     _, rec, _, _ = current_record()
+    # As in the badge's own apps: A left, C right, B select.
     if buttons.tapped(io.BUTTON_A):
         _first_slot_press = first == 0
     if rec is not None:
@@ -324,10 +324,9 @@ def main_input(ticks):
         first = min(first, limit)
         if first > 0 and buttons.repeating(io.BUTTON_A, ticks):
             first -= 1
-        if buttons.repeating(io.BUTTON_B, ticks):
+        if buttons.repeating(io.BUTTON_C, ticks):
             first = min(limit, first + 1)
-    # Like the 2026 app, on the first slot: hold A for 1 s to refresh, or tap
-    # it (let go sooner) to switch between hourly and daily.
+    # on the first slot, hold A for 1 s to refresh
     if _first_slot_press:
         if buttons.long_press(io.BUTTON_A, ticks, HOLD_REFRESH_MS):
             _first_slot_press = False
@@ -335,6 +334,16 @@ def main_input(ticks):
                 next_refresh = ticks
         elif buttons.released(io.BUTTON_A):
             _first_slot_press = False
+    # B: tap to switch hourly / daily, hold 1 s for the settings
+    if buttons.tapped(io.BUTTON_B):
+        _b_press = True
+    if _b_press:
+        if buttons.long_press(io.BUTTON_B, ticks, HOLD_SETTINGS_MS):
+            _b_press = False
+            menu = settings.Settings(cfg, cities)
+            buttons.swallow((io.BUTTON_B,))     # keep the held B from choosing a row
+        elif buttons.released(io.BUTTON_B):
+            _b_press = False
             cfg["step"] = "day" if cfg["step"] == "hour" else "hour"
             first = 0
     for button, step in ((io.BUTTON_UP, -1), (io.BUTTON_DOWN, 1)):
@@ -347,9 +356,6 @@ def main_input(ticks):
         elif buttons.long_press(button, ticks, AUTO_HOLD_MS) and len(locations()) > 1:
             auto_dir = step
             next_cycle = ticks + cfg["cycle"] * 1000
-    if buttons.tapped(io.BUTTON_C):
-        menu = settings.Settings(cfg, cities)
-        buttons.swallow((io.BUTTON_C,))     # keep holding C from changing a setting
 
 
 def close_settings(ticks):
@@ -414,7 +420,7 @@ def update():
 
     apply_mode(ticks)
     if menu is not None:
-        ui.menu(menu.view(MODE_NAMES.get(current_mode, "")))
+        ui.menu(menu.view())
     else:
         ui.draw(build_view(ticks))
 
