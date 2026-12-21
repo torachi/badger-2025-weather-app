@@ -1,0 +1,161 @@
+# Open-Meteo forecast for one location: request building, parsing into a
+# compact record, and the lookups behind the screen.
+#
+# Times are requested as Unix seconds (timeformat=unixtime) and shown using the
+# location's utc_offset_seconds (timezone=auto). The request is kept small
+# (about 2 KB) because the 2025 badge has about 200 KB of RAM.
+# Data: Open-Meteo.com, CC BY 4.0.
+
+BASE = "https://api.open-meteo.com/v1/forecast"
+SOURCE = "Open-Meteo.com"
+HOURS = 24          # hourly slots fetched (the strip scrolls through them)
+
+CURRENT = ("temperature_2m", "weather_code", "is_day")
+HOURLY = ("temperature_2m", "weather_code", "is_day", "precipitation_probability")
+DAILY = ("temperature_2m_max", "temperature_2m_min", "precipitation_probability_max")
+
+# Short keys keep the cached JSON and the in-memory lists small.
+_SHORT = {
+    "temperature_2m": "t", "weather_code": "c", "is_day": "d",
+    "precipitation_probability": "pp", "temperature_2m_max": "hi",
+    "temperature_2m_min": "lo", "precipitation_probability_max": "pp",
+}
+_INTS = ("c", "d", "pp")
+
+
+def _fmt_coord(value):
+    text = "%.2f" % value
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def build_url(lat, lon):
+    return (BASE + "?latitude=" + _fmt_coord(lat) + "&longitude=" + _fmt_coord(lon) +
+            "&current=" + ",".join(CURRENT) +
+            "&hourly=" + ",".join(HOURLY) +
+            "&daily=" + ",".join(DAILY) +
+            "&forecast_hours=%d&forecast_days=1" % HOURS +
+            "&timezone=auto&timeformat=unixtime")
+
+
+# Responses are untrusted (see net.py): keep only finite values in a range no
+# real forecast leaves, so formatting can never fail on inf, nan or 1e300.
+_LIMIT = 10000
+
+
+def _num(value, key):
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    if value - value != 0 or not -_LIMIT < value < _LIMIT:   # nan or inf, or absurd
+        return None
+    if key in _INTS:
+        return int(value)
+    return round(value, 1)
+
+
+def _time(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value - value != 0:
+        raise ValueError("bad time value")
+    value = int(value)
+    if not 0 < value < 4102444800:   # 1970 .. 2100
+        raise ValueError("time out of range")
+    return value
+
+
+def _series(block, names, limit):
+    if not isinstance(block, dict) or not isinstance(block.get("time"), list):
+        raise ValueError("missing time series")
+    times = [_time(t) for t in block["time"][:limit]]
+    if not times:
+        raise ValueError("empty time series")
+    out = {"time": times}
+    for name in names:
+        values = block.get(name)
+        key = _SHORT[name]
+        if not isinstance(values, list) or len(values) < len(times):
+            values = [None] * len(times)
+        out[key] = [_num(v, key) for v in values[:len(times)]]
+    return out
+
+
+def parse(payload):
+    """Open-Meteo JSON for one location -> record {off, now, h, day}."""
+    if not isinstance(payload, dict):
+        raise ValueError("forecast is not an object")
+    if payload.get("error"):
+        raise ValueError(str(payload.get("reason", "API error"))[:60])
+    offset = payload.get("utc_offset_seconds")
+    if isinstance(offset, bool) or not isinstance(offset, int) or not -50400 <= offset <= 50400:
+        raise ValueError("bad utc offset")
+    hourly = _series(payload.get("hourly"), HOURLY, HOURS)
+    daily = _series(payload.get("daily"), DAILY, 1)
+    record = {
+        "off": offset,
+        "h": hourly,
+        "day": {key: daily[key][0] for key in ("time", "hi", "lo", "pp")},
+        "now": None,
+    }
+    current = payload.get("current")
+    if isinstance(current, dict) and current.get("time") is not None:
+        now = {"time": _time(current["time"])}
+        for name in CURRENT:
+            key = _SHORT[name]
+            now[key] = _num(current.get(name), key)
+        record["now"] = now
+    return record
+
+
+def valid(record):
+    """True if a cached record (from /state) still has the expected shape."""
+    try:
+        h = record["h"]
+        n = len(h["time"])
+        return (n > 0 and all(len(h[k]) == n for k in ("t", "c", "d", "pp"))
+                and isinstance(record["off"], int) and isinstance(record["day"], dict))
+    except (KeyError, TypeError):
+        return False
+
+
+# ---- lookups --------------------------------------------------------------------
+
+def hour_index(record, now):
+    """Index of the hourly slot containing `now` (clamped), 0 when time is unknown."""
+    times = record["h"]["time"]
+    if now is None:
+        return 0
+    return max(0, min(len(times) - 1, (now - times[0]) // 3600))
+
+
+def hour_slot(record, index):
+    h = record["h"]
+    index = max(0, min(len(h["time"]) - 1, index))
+    return {"time": h["time"][index], "t": h["t"][index], "c": h["c"][index],
+            "d": h["d"][index], "pp": h["pp"][index]}
+
+
+def current(record, now):
+    """Conditions now: the API's "current" block if fresh, else the hourly slot."""
+    cur = record.get("now")
+    if cur and (now is None or abs(now - cur["time"]) < 5400):
+        slot = hour_slot(record, hour_index(record, now))
+        for key in ("t", "c", "d"):
+            if cur.get(key) is not None:
+                slot[key] = cur[key]
+        slot["time"] = cur["time"]
+        return slot
+    return hour_slot(record, hour_index(record, now))
+
+
+def strip(record, now, first, count):
+    """[(index, slot), ...] for `count` hours starting `first` hours after now."""
+    base = hour_index(record, now)
+    last = len(record["h"]["time"]) - 1
+    out = []
+    for index in range(base + first, min(base + first + count, last + 1)):
+        out.append((index - base, hour_slot(record, index)))
+    return out
+
+
+def max_first(record, now, count):
+    """Largest strip start so the strip stays full."""
+    return max(0, len(record["h"]["time"]) - hour_index(record, now) - count)
