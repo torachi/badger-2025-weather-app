@@ -251,8 +251,8 @@ def menu(view):
     if view.get("right"):
         text(view["right"], W - 5, 3, MUTED, "right")
     top, row_h = 20, h + 5
-    hint_y = H - h - 2
-    visible = max(1, (hint_y - 2 - top) // row_h)
+    keys_y = H - h - 5           # key labels, with a small arrow under each
+    visible = max(1, (keys_y - 2 - top) // row_h)
     rows, selected = view["rows"], view["selected"]
     # keep the selected row in view, roughly centred
     first = max(0, min(selected - visible // 2, len(rows) - visible))
@@ -271,7 +271,22 @@ def menu(view):
         _chevron_up(W - 4, top - 4, -1)
     if first + visible < len(rows):
         _chevron_up(W - 4, top + visible * row_h, 1)
-    text(view["hint"], 5, hint_y, MUTED)
+    keys(view["keys"], keys_y)
+
+
+# Centres of the A, B and C buttons under the screen, as the 2025 badge's own
+# Mona Pet app places its button labels (x = 4, 55, 106, 50 wide each).
+KEY_X = (29, 80, 131)
+
+
+def keys(labels, y):
+    """Label each of A, B, C right above its button; "" leaves a button unlabelled."""
+    h = line_height()
+    for x, label in zip(KEY_X, labels):
+        if not label:
+            continue
+        text(label, x, y, TEXT, "center")
+        _chevron_up(x, y + h + 1, 1)
 
 
 def _chevron_up(x, y, direction):

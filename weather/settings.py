@@ -4,12 +4,13 @@
 #     Cities: each city (> Move up / Move down / Remove) and "+ Add city"
 #       Add city: region > city (from catalog.py)
 #
-# Keys match the main screen (A, B, C = Left, Right, Select on the 2026 badge):
+# Keys (A, B, C = Left, Right, Select on the 2026 badge); each screen labels
+# them just above the buttons:
 #   UP / DOWN   choose a row (hold to scroll)
 #   A / B       on a value row: change it (A back, B forward)
-#   B or C      on a row that opens something: open / choose it
+#   B           open a submenu, or choose the row
 #   A           in a submenu: back
-#   C           on the top menu's value rows: done (close the settings)
+#   C           done: close the settings from any screen
 
 import sys
 
@@ -85,11 +86,15 @@ class Settings:
         top[1] = min(top[1], len(rows) - 1)
         action = rows[top[1]][2]
 
+        if buttons.tapped(io.BUTTON_C):
+            buttons.swallow((io.BUTTON_C,))
+            _forget_catalog()
+            return "close"
         if top[0] == "main":
-            return self._main_input(action, ticks)
-        if buttons.tapped(io.BUTTON_A):
+            self._main_input(action, ticks)
+        elif buttons.tapped(io.BUTTON_A):
             self._back()
-        elif buttons.tapped(io.BUTTON_B) or buttons.tapped(io.BUTTON_C):
+        elif buttons.tapped(io.BUTTON_B):
             self._choose(action)
         return None
 
@@ -109,21 +114,12 @@ class Settings:
         elif action == "location":
             if buttons.tapped(io.BUTTON_A) or buttons.tapped(io.BUTTON_B):
                 # Keep at least one location: Location can only go off with a city left.
-                if cfg["location"] and not self.cities:
-                    return None
-                cfg["location"] = not cfg["location"]
-                self.location_changed = True
+                if not (cfg["location"] and not self.cities):
+                    cfg["location"] = not cfg["location"]
+                    self.location_changed = True
         elif action == "open_cities":
             if buttons.tapped(io.BUTTON_B):
                 self._push("cities")
-                return None
-        if buttons.tapped(io.BUTTON_C):
-            if action == "open_cities":
-                self._push("cities")
-                return None
-            buttons.swallow((io.BUTTON_C,))
-            return "close"
-        return None
 
     def _choose(self, action):
         top = self.stack[-1]
@@ -157,7 +153,7 @@ class Settings:
             self.stack[-1][1] = min(top[2], max(0, len(self.cities) - 1))
 
     def _push(self, name, data=None):
-        buttons.swallow((io.BUTTON_B, io.BUTTON_C))
+        buttons.swallow((io.BUTTON_B,))
         self.stack.append([name, 0, data] if data is not None else [name, 0])
 
     def _back(self):
@@ -173,15 +169,23 @@ class Settings:
         top = self.stack[-1]
         rows = self._rows()
         action = rows[top[1]][2] if rows else None
-        if top[0] != "main":
-            hint = "B: select  A: back"
-        elif action == "open_cities":
-            hint = "B: open  C: done"
-        else:
-            hint = "A/B: change  C: done"
         return {"title": self._title(), "right": mode_name if top[0] == "main" else "",
                 "rows": [(label, value) for label, value, _ in rows],
-                "selected": top[1], "hint": hint}
+                "selected": top[1], "keys": self._keys(top[0], action)}
+
+    def _keys(self, screen_name, action):
+        """Labels for (A, B, C), drawn just above the buttons; "" = unused."""
+        if screen_name == "main":
+            if action in ("sleep_from", "sleep_to"):
+                return ("-15m", "+15m", "Done")
+            if action == "open_cities":
+                return ("", "Open", "Done")
+            return ("<", ">", "Done")
+        if isinstance(action, tuple) and action[0] == "pick" or action == "add":
+            return ("Back", "Add", "Done")
+        if action in ("up", "down", "remove"):
+            return ("Back", "OK", "Done")
+        return ("Back", "Open", "Done")
 
 
 def _catalog():

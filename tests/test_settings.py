@@ -87,7 +87,7 @@ class SettingsTest(unittest.TestCase):
         m.tap("B")
         self.assertEqual(m.row()[0], "Cities")
         self.go_to(m, "+ Add city")
-        m.tap("C")
+        m.tap("B")
         self.assertEqual(m.row(), ("Add city", ("Japan", ">")))
         m.tap("B")
         self.assertEqual(m.row()[0], "Japan")
@@ -126,7 +126,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(m.row(), ("Cities", ("B", ">")))
         m.tap("B")
         self.go_to(m, "Remove")
-        m.tap("C")
+        m.tap("B")
         self.assertEqual([c["name"] for c in m.cities], ["A"])
 
     def test_keep_one_location(self):
@@ -142,6 +142,24 @@ class SettingsTest(unittest.TestCase):
         self.go_to(m, "Location")
         m.tap("B")
         self.assertTrue(m.cfg["location"])           # no city: Location stays on
+
+    def test_c_closes_from_a_submenu(self):
+        m = Menu()
+        self.go_to(m, "Cities")
+        m.tap("B")
+        m.tap("B")                 # into Tokyo's actions
+        m.frame(("C",))
+        self.assertEqual(m.result, "close")
+
+    def test_key_labels(self):
+        m = Menu()
+        self.assertEqual(m.menu.view("")["keys"], ("<", ">", "Done"))
+        self.go_to(m, "Bedtime from")
+        self.assertEqual(m.menu.view("")["keys"], ("-15m", "+15m", "Done"))
+        self.go_to(m, "Cities")
+        self.assertEqual(m.menu.view("")["keys"], ("", "Open", "Done"))
+        m.tap("B")
+        self.assertEqual(m.menu.view("")["keys"], ("Back", "Open", "Done"))
 
     def test_a_goes_back(self):
         m = Menu()
