@@ -78,7 +78,7 @@ if not isinstance(cache.get("last"), str):
     cache["last"] = None
 
 cfg = {"sleep_from": mode.DEFAULT_FROM, "sleep_to": mode.DEFAULT_TO, "theme": mode.AUTO,
-       "location": True, "step": "hour", "cycle": 10, "unit": "C"}
+       "location": True, "step": "hour", "cycle": 10, "unit": "C", "bar": True}
 State.load("weather_cfg", cfg)
 if cfg.get("theme") not in mode.THEMES:
     cfg["theme"] = mode.AUTO
@@ -93,6 +93,8 @@ if cfg.get("cycle") not in settings.CYCLE_SECONDS:
     cfg["cycle"] = 10
 if cfg.get("unit") not in ("C", "F"):
     cfg["unit"] = "C"
+if not isinstance(cfg.get("bar"), bool):
+    cfg["bar"] = True
 
 _saved_cities = {"list": None}
 State.load("weather_cities", _saved_cities)
@@ -221,6 +223,7 @@ def build_view(ticks):
     if auto_dir and next_cycle is not None and len(locations()) > 1:
         # share of the wait to the next switch that has passed, for the header bar
         wait = cfg["cycle"] * 1000
+        view["auto_bar"] = cfg["bar"]
         view["auto"] = max(0.0, min(1.0, 1 - (next_cycle - ticks) / wait))
     if rec is None:
         view["now"] = None

@@ -81,6 +81,7 @@ holding B does at the top right.
 | Location | On / Off: the IP-based "Here". Off deletes the stored estimate |
 | Units | °C / °F. Only the big temperature shows the letter |
 | Auto switch | Seconds per location while auto switch runs: 10 (default), 20, 30, 60 |
+| Auto bar | On (default) / Off: the bar under the header that counts to the next switch (the AUTO tag stays) |
 | Cities | Add (by region), move up, move down, remove; up to 4 |
 
 There is always at least one location: the last city stays while Location is

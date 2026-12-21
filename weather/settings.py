@@ -1,6 +1,7 @@
 # The settings screens, as a small stack of menus.
 #
-#   Settings: Theme, Bedtime from / until, Location, Units, Auto switch, Cities >
+#   Settings: Theme, Bedtime from / until, Location, Units, Auto switch,
+#             Auto bar, Cities >
 #     Cities: each city (> Move up / Move down / Remove), "+ Add city"
 #       Add city: region > city (from catalog.py)
 #
@@ -24,7 +25,7 @@ SETTING_REPEAT_MS = 250   # an hour per repeat: slow enough to stop on the right
 CYCLE_SECONDS = (10, 20, 30, 60)   # "Auto switch": seconds per location (hold UP / DOWN to start)
 
 HOLD_BACK_MS = 1000       # hold B this long to go back (or close the settings)
-VALUE_ROWS = ("theme", "location", "unit", "cycle")
+VALUE_ROWS = ("theme", "location", "unit", "cycle", "bar")
 
 THEME_NAMES = {mode.AUTO: "Auto", mode.LIGHT: "Light", mode.DARK: "Dark"}
 
@@ -52,6 +53,7 @@ class Settings:
                 ("Location", "On" if cfg["location"] else "Off", "location"),
                 ("Units", "°" + cfg["unit"], "unit"),
                 ("Auto switch", "%ds" % cfg["cycle"], "cycle"),
+                ("Auto bar", "On" if cfg["bar"] else "Off", "bar"),
                 ("Cities", "%d >" % len(self.cities), "open_cities"),
             ]
         rows = []
@@ -140,6 +142,9 @@ class Settings:
         elif action == "unit":
             if self._step():
                 cfg["unit"] = "F" if cfg["unit"] == "C" else "C"
+        elif action == "bar":
+            if self._step():
+                cfg["bar"] = not cfg["bar"]
         elif action == "cycle":
             step = self._step()
             if step:
