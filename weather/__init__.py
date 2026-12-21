@@ -192,7 +192,7 @@ def build_view(ticks):
     now = clock.now(ticks)
     view = {"city": loc["name"] if loc else None,
             "here": bool(loc and loc["here"]),
-            "pos": "%d/%d" % (index + 1, count) if count > 1 else None,
+            "ticks": ticks,
             "busy": fetcher is not None,
             "offline": fetcher is None and bool(error) and rec is not None}
     if rec is None:

@@ -158,27 +158,50 @@ def draw(view):
         _strip(view["strip"], view["can_left"], view["can_right"])
 
 
+# A city name that does not fit beside the clock scrolls slowly within its
+# space: a pause at the start, 20 px a second to the end, a pause, then back.
+SCROLL_PAUSE_MS = 1500
+SCROLL_MS_PER_PX = 50
+
+
+def _scroll_offset(overflow, ticks):
+    cycle = 2 * SCROLL_PAUSE_MS + overflow * SCROLL_MS_PER_PX
+    t = ticks % cycle - SCROLL_PAUSE_MS
+    return max(0, min(overflow, t // SCROLL_MS_PER_PX))
+
+
 def _header(view):
+    clock_text = view.get("clock") or ""
+    dot = view.get("busy") or view.get("offline")
+    name = view.get("city") or "Weather"
+    here = view.get("here")
+    x = 14 if here else 4
+
     right = W - 3
-    clock_text = view.get("clock")
     if clock_text:
-        text(clock_text, right, 2, MUTED, "right")
         right -= width(clock_text) + 3
-    # refresh / offline indicator: a dot left of the clock
-    if view.get("busy") or view.get("offline"):
-        screen.brush = ACCENT if view.get("busy") else WARN
-        screen.draw(shapes.circle(right - 2, 2 + line_height() / 2, 2))
+    if dot:
         right -= 7
-    pos = view.get("pos")
-    if pos:
-        # "2/3": which of the locations UP / DOWN cycle through
-        text(pos, right, 2, MUTED, "right")
-        right -= width(pos) + 5
-    x = 4
-    if view.get("here"):
+    room = right - 2 - x
+
+    overflow = width(name) - room
+    if overflow > 0:
+        text(name, x - _scroll_offset(overflow, view.get("ticks", 0)), 2, TEXT)
+        # cover whatever runs outside the name's space
+        screen.brush = BG
+        screen.draw(shapes.rectangle(0, 0, x, 16))
+        screen.draw(shapes.rectangle(x + room, 0, W - x - room, 16))
+    else:
+        text(name, x, 2, TEXT)
+
+    if clock_text:
+        text(clock_text, W - 3, 2, MUTED, "right")
+    # refresh / offline indicator: a dot left of the clock
+    if dot:
+        screen.brush = ACCENT if view.get("busy") else WARN
+        screen.draw(shapes.circle(right + 5, 2 + line_height() / 2, 2))
+    if here:
         icon("p", 3, 2, 9, ACCENT)
-        x = 14
-    text(fit(view.get("city") or "Weather", right - x - 2), x, 2, TEXT)
 
 
 def _empty(view):
