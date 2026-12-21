@@ -1,9 +1,12 @@
-# Open-Meteo forecast for one location: request building, parsing into a
-# compact record, and the lookups behind the screen.
+# Open-Meteo forecast: request building, parsing into compact per-location
+# records, and the lookups behind the screen.
+#
+# All locations come from one request (comma-separated coordinates); Open-Meteo
+# then answers with a JSON array in request order (an object for one location).
 #
 # Times are requested as Unix seconds (timeformat=unixtime) and shown using the
 # location's utc_offset_seconds (timezone=auto). The request is kept small
-# (about 2 KB) because the 2025 badge has about 200 KB of RAM.
+# (about 1.4 KB a location) because the 2025 badge has about 200 KB of RAM.
 # Data: Open-Meteo.com, CC BY 4.0.
 
 BASE = "https://api.open-meteo.com/v1/forecast"
@@ -30,8 +33,11 @@ def _fmt_coord(value):
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def build_url(lat, lon):
-    return (BASE + "?latitude=" + _fmt_coord(lat) + "&longitude=" + _fmt_coord(lon) +
+def build_url(points):
+    """points: [(lat, lon), ...] -> one forecast URL for all of them."""
+    lats = ",".join(_fmt_coord(p[0]) for p in points)
+    lons = ",".join(_fmt_coord(p[1]) for p in points)
+    return (BASE + "?latitude=" + lats + "&longitude=" + lons +
             "&current=" + ",".join(CURRENT) +
             "&hourly=" + ",".join(HOURLY) +
             "&daily=" + ",".join(DAILY + SUN) +
@@ -92,8 +98,18 @@ def _sun(daily):
     return out if out[0] < out[1] else None
 
 
+def parse_many(payload, count):
+    """Open-Meteo JSON for `count` locations -> list of records, in request order."""
+    if isinstance(payload, dict) and payload.get("error"):
+        raise ValueError(str(payload.get("reason", "API error"))[:60])
+    entries = payload if isinstance(payload, list) else [payload]
+    if len(entries) != count:
+        raise ValueError("expected %d locations, got %d" % (count, len(entries)))
+    return [parse(entry) for entry in entries]
+
+
 def parse(payload):
-    """Open-Meteo JSON for one location -> record {off, now, h, day}."""
+    """Open-Meteo JSON for one location -> record {off, now, h, day, sun}."""
     if not isinstance(payload, dict):
         raise ValueError("forecast is not an object")
     if payload.get("error"):

@@ -20,6 +20,7 @@ import forecast  # noqa: E402
 import geo  # noqa: E402
 import mode  # noqa: E402
 import net  # noqa: E402
+import places  # noqa: E402
 import wmo  # noqa: E402
 
 
@@ -36,9 +37,17 @@ class ForecastTest(unittest.TestCase):
         self.now = OM["current"]["time"]
 
     def test_url_is_small_and_rounded(self):
-        url = forecast.build_url(35.6812, 139.7671)
+        url = forecast.build_url([(35.6812, 139.7671)])
         self.assertIn("latitude=35.68&longitude=139.77", url)
+        two = forecast.build_url([(35.68, 139.69), (34.69, 135.5)])
+        self.assertIn("latitude=35.68,34.69&longitude=139.69,135.5", two)
         self.assertIn("forecast_hours=24&forecast_days=1", url)
+
+    def test_parse_many(self):
+        self.assertEqual(len(forecast.parse_many(OM, 1)), 1)
+        self.assertEqual(len(forecast.parse_many([OM, OM], 2)), 2)
+        with self.assertRaises(ValueError):
+            forecast.parse_many([OM], 2)
 
     def test_parse_shape(self):
         self.assertEqual(self.rec["off"], 32400)
@@ -126,10 +135,52 @@ class ModeTest(unittest.TestCase):
         self.assertEqual(mode.pick(None, JST, SUN, 0, 60), mode.DARK)
         self.assertEqual(mode.pick(at(12), JST, None, 23 * 60, 7 * 60), mode.DARK)
 
+    def test_fixed_themes(self):
+        self.assertEqual(self.pick_theme(at(18), mode.LIGHT), mode.LIGHT)
+        self.assertEqual(self.pick_theme(at(12), mode.DARK), mode.DARK)
+        self.assertEqual(self.pick_theme(at(23, 30), mode.LIGHT), mode.SLEEP)   # bedtime still wins
+        self.assertEqual(mode.pick(None, JST, None, 0, 60, mode.LIGHT), mode.LIGHT)
+
+    def pick_theme(self, now, theme):
+        return mode.pick(now, JST, SUN, 23 * 60, 7 * 60, theme)
+
     def test_valid_minute(self):
         self.assertTrue(mode.valid_minute(1410))
-        for bad in (1440, -30, 15, True, "60", None):
+        self.assertTrue(mode.valid_minute(15))
+        for bad in (1440, -30, 10, True, "60", None):
             self.assertFalse(mode.valid_minute(bad))
+
+
+class PlacesTest(unittest.TestCase):
+    DEFAULTS = [("Tokyo", 35.69, 139.69), ("Osaka", 34.69, 135.5)]
+
+    def test_defaults_only_when_never_saved(self):
+        self.assertEqual([c["name"] for c in places.from_saved(None, self.DEFAULTS)], ["Tokyo", "Osaka"])
+        self.assertEqual(places.from_saved([], self.DEFAULTS), [])
+
+    def test_bad_entries_skipped_and_capped(self):
+        saved = [["A", 1, 2], ["A", 3, 4], ["here", 1, 1], ["B", 100, 0], ["C", True, 0],
+                 "junk", ["D", 1, 1], ["E", 1, 1], ["F", 1, 1], ["G", 1, 1]]
+        names = [c["name"] for c in places.from_saved(saved, self.DEFAULTS)]
+        self.assertEqual(names, ["A", "D", "E", "F"])   # at most MAX_CITIES
+
+    def test_round_trip(self):
+        cities = places.from_saved(None, self.DEFAULTS)
+        self.assertEqual(places.from_saved(places.to_saved(cities), []), cities)
+
+    def test_locations_order(self):
+        cities = places.from_saved(None, self.DEFAULTS)
+        here = {"lat": 35.0, "lon": 139.0, "city": "Shinjuku"}
+        keys = [l["key"] for l in places.locations(here, True, cities)]
+        self.assertEqual(keys, [places.HERE, "Tokyo", "Osaka"])
+        self.assertEqual(len(places.locations(here, False, cities)), 2)
+        self.assertEqual(len(places.locations(None, True, cities)), 2)
+
+    def test_move(self):
+        cities = places.from_saved(None, self.DEFAULTS)
+        self.assertEqual(places.move(cities, 1, -1), 0)
+        self.assertEqual(cities[0]["name"], "Osaka")
+        self.assertEqual(places.move(cities, 0, -1), 0)
 
 
 class GeoTest(unittest.TestCase):

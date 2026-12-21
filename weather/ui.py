@@ -169,8 +169,16 @@ def _header(view):
         screen.brush = ACCENT if view.get("busy") else WARN
         screen.draw(shapes.circle(right - 2, 2 + line_height() / 2, 2))
         right -= 7
-    icon("p", 3, 2, 9, ACCENT)
-    text(fit(view.get("city") or "Weather", right - 16), 14, 2, TEXT)
+    pos = view.get("pos")
+    if pos:
+        # "2/3": which of the locations UP / DOWN cycle through
+        text(pos, right, 2, MUTED, "right")
+        right -= width(pos) + 5
+    x = 4
+    if view.get("here"):
+        icon("p", 3, 2, 9, ACCENT)
+        x = 14
+    text(fit(view.get("city") or "Weather", right - x - 2), x, 2, TEXT)
 
 
 def _empty(view):
@@ -232,21 +240,43 @@ def _chevron(x, y, direction):
         screen.draw(shapes.rectangle(px, y + 2 - i, 1, 1))
 
 
-# ---- settings ----------------------------------------------------------------------
+# ---- menus ------------------------------------------------------------------------
 
-def settings(view):
-    """Bedtime settings: view = {rows: [(label, value)], selected, mode}."""
+def menu(view):
+    """A scrolling list: view = {title, right, rows: [(label, value)], selected, hint}."""
     screen.brush = BG
     screen.clear()
     h = line_height()
-    text("Settings", 6, 4, TEXT)
-    text(view["mode"], W - 6, 4, MUTED, "right")
-    y = 24
-    for i, (label, value) in enumerate(view["rows"]):
-        selected = i == view["selected"]
-        box(4, y, W - 8, h + 8, CELL_NOW if selected else CELL)
-        text(label, 10, y + 4, TEXT if selected else MUTED)
-        text(value, W - 10, y + 4, ACCENT if selected else TEXT, "right")
-        y += h + 12
-    text("A/C: change", 6, H - 2 * h - 6, MUTED)
-    text("B: back", 6, H - h - 3, MUTED)
+    text(fit(view["title"], 100), 5, 3, TEXT)
+    if view.get("right"):
+        text(view["right"], W - 5, 3, MUTED, "right")
+    top, row_h = 20, h + 5
+    hint_y = H - h - 2
+    visible = max(1, (hint_y - 2 - top) // row_h)
+    rows, selected = view["rows"], view["selected"]
+    # keep the selected row in view, roughly centred
+    first = max(0, min(selected - visible // 2, len(rows) - visible))
+    for i in range(first, min(len(rows), first + visible)):
+        label, value = rows[i]
+        y = top + (i - first) * row_h
+        chosen = i == selected
+        if chosen:
+            box(3, y, W - 6, row_h - 1, CELL_NOW)
+        value_w = width(value) + 6 if value else 0
+        text(fit(label, W - 16 - value_w), 8, y + 2, TEXT if chosen else MUTED)
+        if value:
+            text(value, W - 8, y + 2, ACCENT if chosen else TEXT, "right")
+    # scroll marks
+    if first > 0:
+        _chevron_up(W - 4, top - 4, -1)
+    if first + visible < len(rows):
+        _chevron_up(W - 4, top + visible * row_h, 1)
+    text(view["hint"], 5, hint_y, MUTED)
+
+
+def _chevron_up(x, y, direction):
+    # a small 3-pixel-tall arrow pointing up (-1) or down (1)
+    screen.brush = MUTED
+    for i in range(3):
+        row = y + (i if direction > 0 else 2 - i)
+        screen.draw(shapes.rectangle(x - 2 + i, row, 5 - 2 * i, 1))

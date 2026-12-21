@@ -1,9 +1,16 @@
 # Weather for the GitHub Universe 2025 badge: today's weather and the next few
-# hours where you are (estimated from your public IP address).
+# hours where you are (estimated from your public IP address) and in up to four
+# cities.
 #
-# Buttons: A / C scroll the hourly strip, B refreshes now, UP opens the
-# bedtime settings, HOME returns to the menu. The screen is light by day, dark
-# by night and dim at bedtime. Data by Open-Meteo.com (CC BY 4.0); location by freeipapi.com.
+# Buttons follow the 2026 app, position for position (A, B, C = Left, Right,
+# Select):
+#   A / B     move through the hours (hold to scroll); hold A for 1 s on the
+#             first hour to refresh
+#   UP / DOWN switch location
+#   C         open the settings (theme, bedtime, location, cities)
+#   HOME      back to the menu
+# The screen is light by day, dark by night and dim at bedtime.
+# Data by Open-Meteo.com (CC BY 4.0); location by freeipapi.com.
 
 import gc
 import os
@@ -11,12 +18,16 @@ import os
 from badgeware import io, Image, State, screen, display
 import picovector
 
+import buttons
 import clock
 import forecast
 import mode
 import net
+import places
+import settings
 import ui
 import wmo
+from cities import CITIES
 
 APP_DIR = os.getcwd()   # main.py changes into the app's folder before importing it
 
@@ -32,26 +43,61 @@ REFRESH_EVERY_MS = 30 * 60 * 1000
 GEO_EVERY_MS = 6 * 60 * 60 * 1000
 RETRY_MS = (60_000, 120_000, 300_000)
 STRIP_SLOTS = 4
-STRIP_STEP = 3          # hours per A / C press
+HOLD_REFRESH_MS = 1000  # hold A this long on the first hour to refresh
 WAKE_MS = 30_000        # a button press brightens the bedtime screen this long
 
-# ---- state ----------------------------------------------------------------------
+# ---- saved state ------------------------------------------------------------------
+# A damaged or hand-edited state file must never stop the app: check everything.
 
-cache = {"place": None, "rec": None, "at": None}
+def _ok_place(place):
+    return (isinstance(place, dict) and isinstance(place.get("lat"), (int, float))
+            and isinstance(place.get("lon"), (int, float)))
+
+
+cache = {"here": None, "recs": None, "at": None, "last": None}
 State.load("weather", cache)
-# A damaged or hand-edited state file must not stop the app.
-if not (isinstance(cache.get("place"), dict) and "lat" in cache["place"] and "lon" in cache["place"]):
-    cache["place"] = None
-if not forecast.valid(cache.get("rec")):
-    cache["rec"] = None
+if _ok_place(cache.get("place")) and not cache.get("here"):
+    cache["here"] = cache["place"]          # saved by the first, single-location version
+    if forecast.valid(cache.get("rec")):
+        cache["recs"] = {places.HERE: cache["rec"]}
+cache.pop("place", None)
+cache.pop("rec", None)
+if not _ok_place(cache.get("here")):
+    cache["here"] = None
+recs = cache.get("recs")
+cache["recs"] = {k: r for k, r in recs.items() if forecast.valid(r)} if isinstance(recs, dict) else {}
 if not isinstance(cache.get("at"), int):
     cache["at"] = None
+if not isinstance(cache.get("last"), str):
+    cache["last"] = None
 
-cfg = {"sleep_from": mode.DEFAULT_FROM, "sleep_to": mode.DEFAULT_TO}
+cfg = {"sleep_from": mode.DEFAULT_FROM, "sleep_to": mode.DEFAULT_TO, "theme": mode.AUTO,
+       "location": True}
 State.load("weather_cfg", cfg)
+if cfg.get("theme") not in mode.THEMES:
+    cfg["theme"] = mode.AUTO
 for _key, _default in (("sleep_from", mode.DEFAULT_FROM), ("sleep_to", mode.DEFAULT_TO)):
     if not mode.valid_minute(cfg.get(_key)):
         cfg[_key] = _default
+if not isinstance(cfg.get("location"), bool):
+    cfg["location"] = True
+
+_saved_cities = {"list": None}
+State.load("weather_cities", _saved_cities)
+cities = places.from_saved(_saved_cities["list"], CITIES)
+del _saved_cities
+if not cities and not cfg["location"]:
+    cfg["location"] = True      # there must be something to show
+
+
+def _save(name, data):
+    try:
+        State.save(name, data)
+    except OSError as e:
+        print("[weather] save %s failed: %r" % (name, e))
+
+
+# ---- runtime state -----------------------------------------------------------------
 
 fetcher = None
 shown_state = None       # the refresh step whose label is on screen
@@ -60,18 +106,39 @@ next_refresh = 0         # ticks; 0 = refresh as soon as the app starts
 last_geo = None          # ticks of the last location lookup
 fresh = False            # True once a refresh succeeded in this session
 error = None
-first = 0                # strip start, in hours after now
-settings_open = False
-selected = 0             # settings row
+first = 0                # strip start, in hours after now (kept when switching city)
+menu = None              # a settings.Settings while the settings are open
 woken_until = 0          # ticks; brightened bedtime screen until then
 current_mode = None
 backlight = None
+_refresh_hold = False    # True if A went down on the first hour
 
+
+def locations():
+    return places.locations(cache["here"], cfg["location"], cities)
+
+
+def current_index(locs):
+    for i, loc in enumerate(locs):
+        if loc["key"] == cache["last"]:
+            return i
+    return 0
+
+
+def current_record():
+    locs = locations()
+    if not locs:
+        return None, None, 0, 0
+    i = current_index(locs)
+    return locs[i], cache["recs"].get(locs[i]["key"]), i, len(locs)
+
+
+# ---- refresh ------------------------------------------------------------------------
 
 def start_refresh(ticks):
     global fetcher, shown_state
     want_geo = last_geo is None or ticks - last_geo > GEO_EVERY_MS
-    fetcher = net.Refresh(cache["place"], want_geo, ticks)
+    fetcher = net.Refresh(cache["here"], want_geo, cities, cfg["location"], ticks)
     shown_state = None
 
 
@@ -80,13 +147,11 @@ def finish_refresh(ticks):
     if fetcher.state == net.DONE:
         if fetcher.want_geo:
             last_geo = ticks
-        cache["place"] = fetcher.place
-        cache["rec"] = fetcher.record
+        if cfg["location"]:
+            cache["here"] = fetcher.place
+        cache["recs"] = dict(zip(fetcher.keys, fetcher.records))
         cache["at"] = clock.now(ticks)
-        try:
-            State.save("weather", cache)
-        except OSError as e:
-            print("[weather] save failed:", repr(e))
+        _save("weather", cache)
         failures = 0
         fresh = True
         error = None
@@ -119,16 +184,18 @@ def _slot_view(slot, when):
 
 
 def build_view(ticks):
-    rec, place = cache["rec"], cache["place"]
+    loc, rec, index, count = current_record()
     now = clock.now(ticks)
-    view = {"city": place["city"] if place else None,
+    view = {"city": loc["name"] if loc else None,
+            "here": bool(loc and loc["here"]),
+            "pos": "%d/%d" % (index + 1, count) if count > 1 else None,
             "busy": fetcher is not None,
             "offline": fetcher is None and bool(error) and rec is not None}
     if rec is None:
         view["now"] = None
-        if error:
+        if error and fetcher is None:
             view["message"], view["failed"] = error, True
-            view["lines"] = ("B: try again", "Data: " + forecast.SOURCE)
+            view["lines"] = ("Hold A: try again", "Data: " + forecast.SOURCE)
         else:
             view["message"] = fetcher.label + ".." if fetcher else "Loading.."
             view["lines"] = ("Data: " + forecast.SOURCE,)
@@ -142,29 +209,35 @@ def build_view(ticks):
         "lo": "L " + _temp(day.get("lo")),
         "rain": None if day.get("pp") is None else "%d%%" % day["pp"],
     }
+    shown = min(first, forecast.max_first(rec, now, STRIP_SLOTS))
     strip = []
-    for ahead, slot in forecast.strip(rec, now, first, STRIP_SLOTS):
+    for ahead, slot in forecast.strip(rec, now, shown, STRIP_SLOTS):
         when = "Now" if ahead == 0 else "%02d:00" % clock.civil(slot["time"], rec["off"])[3]
         item = _slot_view(slot, when)
         item["now"] = ahead == 0
         strip.append(item)
     view["strip"] = strip
-    view["can_left"] = first > 0
-    view["can_right"] = first < forecast.max_first(rec, now, STRIP_SLOTS)
+    view["can_left"] = shown > 0
+    view["can_right"] = shown < forecast.max_first(rec, now, STRIP_SLOTS)
     return view
 
 
 # ---- display mode ------------------------------------------------------------------
 
+MODE_NAMES = {mode.LIGHT: "Light", mode.DARK: "Dark", mode.SLEEP: "Bedtime"}
+
+
 def apply_mode(ticks):
     """Pick light / dark / bedtime, then set the palette and backlight if they changed."""
     global current_mode, backlight
-    rec = cache["rec"]
+    _, rec, _, _ = current_record()
+    if rec is None:   # any forecast will do for the time zone and the sun
+        rec = next(iter(cache["recs"].values()), None)
     now = clock.now(ticks)
     if rec is None:
-        name = mode.pick(None, 0, None, cfg["sleep_from"], cfg["sleep_to"])
+        name = mode.pick(None, 0, None, cfg["sleep_from"], cfg["sleep_to"], cfg["theme"])
     else:
-        name = mode.pick(now, rec["off"], rec.get("sun"), cfg["sleep_from"], cfg["sleep_to"])
+        name = mode.pick(now, rec["off"], rec.get("sun"), cfg["sleep_from"], cfg["sleep_to"], cfg["theme"])
     if name != current_mode:
         current_mode = name
         ui.set_theme("light" if name == mode.LIGHT else "dark")
@@ -176,49 +249,56 @@ def apply_mode(ticks):
         display.backlight(level)
 
 
-SETTINGS_ROWS = (("Bedtime from", "sleep_from"), ("Bedtime until", "sleep_to"))
-MODE_NAMES = {mode.LIGHT: "Light", mode.DARK: "Dark", mode.SLEEP: "Bedtime"}
+# ---- input ------------------------------------------------------------------------
 
-
-def settings_input():
-    global settings_open, selected
-    if io.BUTTON_UP in io.pressed:
-        selected = (selected - 1) % len(SETTINGS_ROWS)
-    if io.BUTTON_DOWN in io.pressed:
-        selected = (selected + 1) % len(SETTINGS_ROWS)
-    key = SETTINGS_ROWS[selected][1]
-    if io.BUTTON_A in io.pressed:
-        cfg[key] = (cfg[key] - mode.STEP_MIN) % 1440
-    if io.BUTTON_C in io.pressed:
-        cfg[key] = (cfg[key] + mode.STEP_MIN) % 1440
-    if io.BUTTON_B in io.pressed:
-        settings_open = False
-        try:
-            State.save("weather_cfg", cfg)
-        except OSError as e:
-            print("[weather] save settings failed:", repr(e))
-
-
-def settings_view():
-    return {"rows": [(label, mode.hhmm(cfg[key])) for label, key in SETTINGS_ROWS],
-            "selected": selected, "mode": MODE_NAMES.get(current_mode, "")}
+def switch_location(step):
+    locs = locations()
+    if len(locs) > 1:
+        cache["last"] = locs[(current_index(locs) + step) % len(locs)]["key"]
 
 
 def main_input(ticks):
-    global first, next_refresh, settings_open, selected
-    rec = cache["rec"]
+    global first, next_refresh, menu, _refresh_hold
+    _, rec, _, _ = current_record()
+    if buttons.tapped(io.BUTTON_A):
+        _refresh_hold = first == 0
     if rec is not None:
         limit = forecast.max_first(rec, clock.now(ticks), STRIP_SLOTS)
-        if io.BUTTON_A in io.pressed:
-            first = max(0, first - STRIP_STEP)
-        if io.BUTTON_C in io.pressed:
-            first = min(limit, first + STRIP_STEP)
         first = min(first, limit)
-    if io.BUTTON_B in io.pressed and fetcher is None:
-        next_refresh = ticks
-    if io.BUTTON_UP in io.pressed:
-        settings_open = True
-        selected = 0
+        if first > 0 and buttons.repeating(io.BUTTON_A, ticks):
+            first -= 1
+        if buttons.repeating(io.BUTTON_B, ticks):
+            first = min(limit, first + 1)
+    # Like the 2026 app: hold Left (A) for 1 s on the first hour to refresh.
+    if _refresh_hold and buttons.long_press(io.BUTTON_A, ticks, HOLD_REFRESH_MS):
+        _refresh_hold = False
+        if fetcher is None:
+            next_refresh = ticks
+    if buttons.tapped(io.BUTTON_UP):
+        switch_location(-1)
+    if buttons.tapped(io.BUTTON_DOWN):
+        switch_location(1)
+    if buttons.tapped(io.BUTTON_C):
+        menu = settings.Settings(cfg, cities)
+        buttons.swallow((io.BUTTON_C,))     # keep holding C from changing a setting
+
+
+def close_settings(ticks):
+    global menu, next_refresh, last_geo
+    _save("weather_cfg", cfg)
+    if menu.cities_changed:
+        _save("weather_cities", {"list": places.to_saved(cities)})
+    if menu.location_changed:
+        if cfg["location"]:
+            last_geo = None                 # look "Here" up again
+        else:
+            cache["here"] = None            # forget the estimate, as the 2026 app does
+            cache["recs"].pop(places.HERE, None)
+            _save("weather", cache)
+    if (menu.cities_changed or menu.location_changed) and fetcher is None:
+        next_refresh = ticks                # fetch the new set of locations now
+    menu = None
+    gc.collect()
 
 
 # ---- app entry points --------------------------------------------------------------
@@ -231,16 +311,20 @@ def update():
     global shown_state, woken_until
     ticks = io.ticks
 
+    buttons.track(ticks)
     if io.pressed:
         if current_mode == mode.SLEEP and ticks >= woken_until:
             # At bedtime the first press only lights the screen up.
-            woken_until = ticks + WAKE_MS
+            buttons.swallow(io.pressed)
+        woken_until = ticks + WAKE_MS
+    if buttons.any_activity():
+        if io.held:
+            woken_until = max(woken_until, ticks + WAKE_MS)
+        if menu is not None:
+            if menu.input(ticks) == "close":
+                close_settings(ticks)
         else:
-            woken_until = ticks + WAKE_MS
-            if settings_open:
-                settings_input()
-            else:
-                main_input(ticks)
+            main_input(ticks)
 
     if fetcher is None and ticks >= next_refresh:
         start_refresh(ticks)
@@ -254,11 +338,12 @@ def update():
             shown_state = fetcher.state
 
     apply_mode(ticks)
-    if settings_open:
-        ui.settings(settings_view())
+    if menu is not None:
+        ui.menu(menu.view(MODE_NAMES.get(current_mode, "")))
     else:
         ui.draw(build_view(ticks))
 
 
 def on_exit():
-    pass
+    # HOME resets the badge: keep the chosen location for next time.
+    _save("weather", cache)

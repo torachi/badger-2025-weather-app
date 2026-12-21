@@ -13,8 +13,9 @@ import json
 import clock
 import forecast
 import geo
+import places
 
-MAX_FORECAST_BYTES = 16 * 1024    # a real response is about 2 KB
+MAX_FORECAST_BYTES = 32 * 1024    # a real response is about 1.4 KB a location
 MAX_GEO_BYTES = 4 * 1024          # a real response is about 0.4 KB
 CHUNK = 512
 WIFI_TIMEOUT_MS = 20000
@@ -78,13 +79,19 @@ def wifi_secrets():
 
 
 class Refresh:
-    """Fetch the forecast for `place` ({lat, lon, city}); look it up first if want_geo."""
+    """Fetch the forecast for "Here" (when location_on) and the cities in one request.
 
-    def __init__(self, place, want_geo, ticks):
+    `place` is the last known "Here" ({lat, lon, city}); it is looked up again
+    first when want_geo is set or it is unknown. Results: place, keys, records."""
+
+    def __init__(self, place, want_geo, cities, location_on, ticks):
         self.state = WIFI
         self.place = place
-        self.want_geo = want_geo or place is None
-        self.record = None
+        self.cities = list(cities)
+        self.location_on = location_on
+        self.want_geo = location_on and (want_geo or place is None)
+        self.keys = []
+        self.records = []
         self.error = None
         self._started = ticks
         self._wlan = None
@@ -150,16 +157,23 @@ class Refresh:
             print("[weather] geo failed:", repr(e))
         if found is not None:
             self.place = found
-        elif self.place is None:
+        elif self.place is None and not self.cities:
             self._fail("Location not found")
             return
+        # Without a location the cities still load; "Here" is simply missing.
         self.state = FORECAST
 
     def _step_forecast(self):
-        url = forecast.build_url(self.place["lat"], self.place["lon"])
-        self.record = forecast.parse(get_json(url, MAX_FORECAST_BYTES))
-        if self.record["now"]:
-            clock.anchor(self.record["now"]["time"], self._ticks)
+        locs = places.locations(self.place, self.location_on, self.cities)
+        if not locs:
+            self._fail("No locations")
+            return
+        url = forecast.build_url([(loc["lat"], loc["lon"]) for loc in locs])
+        self.records = forecast.parse_many(get_json(url, MAX_FORECAST_BYTES), len(locs))
+        self.keys = [loc["key"] for loc in locs]
+        first = self.records[0]
+        if first["now"]:
+            clock.anchor(first["now"]["time"], self._ticks)
         self.state = DONE
 
     def _fail(self, message):

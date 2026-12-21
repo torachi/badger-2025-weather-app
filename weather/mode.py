@@ -7,13 +7,16 @@
 import clock
 
 LIGHT, DARK, SLEEP = "light", "dark", "sleep"
+AUTO = "auto"
+THEMES = (AUTO, LIGHT, DARK)   # Settings > Theme: follow the sun, or fixed
 
 # Backlight, 0..1. On the 2025 badge the screen goes dark at 0.42 and below,
 # so the usable range is about 0.43..1.0. Bedtime 0.5 was judged comfortable
 # on the badge; dark sits between it and the full brightness of light mode.
 BRIGHTNESS = {LIGHT: 1.0, DARK: 0.75, SLEEP: 0.5}
 
-STEP_MIN = 30                 # bedtime times change in 30-minute steps
+STEP_MIN = 15                 # bedtime times: a tap moves 15 minutes...
+FAST_STEP_MIN = 60            # ...and holding the button moves an hour at a time
 DEFAULT_FROM = 23 * 60        # 23:00
 DEFAULT_TO = 7 * 60           # 07:00
 
@@ -32,13 +35,17 @@ def in_window(minute, start, end):
     return minute >= start or minute < end
 
 
-def pick(now, offset, sun, sleep_from, sleep_to):
-    """The mode for Unix time `now` (None when the clock is unknown)."""
+def pick(now, offset, sun, sleep_from, sleep_to, theme=AUTO):
+    """The mode for Unix time `now` (None when the clock is unknown).
+
+    Bedtime wins over every theme; a fixed theme skips the sunrise check."""
+    if now is not None and in_window(minute_of_day(now, offset), sleep_from, sleep_to):
+        return SLEEP
+    if theme in (LIGHT, DARK):
+        return theme
     if now is None:
         return DARK
     minute = minute_of_day(now, offset)
-    if in_window(minute, sleep_from, sleep_to):
-        return SLEEP
     if sun:
         rise = minute_of_day(sun[0], offset)
         set_ = minute_of_day(sun[1], offset)
