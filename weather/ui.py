@@ -1,10 +1,16 @@
 # Drawing for the Weather app on the 2025 badge (160x120 logical pixels,
 # shown pixel-doubled on the 320x240 LCD). Everything here reads a plain
 # `view` dict built by __init__.py.
+#
+# Small vector text turns to mush at this resolution, so all text is set in a
+# pixel font at whole-pixel positions; only the big temperature and the icons
+# are vector.
 
-from badgeware import screen, brushes, shapes
+from badgeware import screen, brushes, shapes, PixelFont
 
 W, H = 160, 120
+FONT_DIR = "/system/assets/fonts/"
+PIXEL_FONTS = ("ark", "nope", "torch", "kobold", "loser", "match", "teatime")
 
 BG = brushes.color(13, 17, 23)
 CELL = brushes.color(30, 37, 48)
@@ -26,11 +32,26 @@ TONES = {
 }
 
 _fonts = {}
+_pixel = {"name": None, "h": 11}
 
 
-def init(icons, sans):
+def init(icons, sans, pixel="ark"):
     _fonts["icons"] = icons
     _fonts["sans"] = sans
+    use(pixel)
+
+
+def use(name):
+    """Switch the pixel font used for all small text."""
+    if name not in _fonts:
+        _fonts[name] = PixelFont.load(FONT_DIR + name + ".ppf")
+    _pixel["name"] = name
+    screen.font = _fonts[name]
+    _pixel["h"] = int(screen.measure_text("Ag")[1])
+
+
+def line_height():
+    return _pixel["h"]
 
 
 def tone(key, is_day=True):
@@ -47,18 +68,46 @@ def icon(char, x, y, size, brush):
     screen.text(char, x, y, size)
 
 
-def width(text, size):
-    screen.font = _fonts["sans"]
-    return screen.measure_text(text, size)[0]
+def _degree(x, y, brush):
+    # The pixel fonts have no degree sign: a crisp 3x3 ring instead.
+    screen.brush = brush
+    screen.draw(shapes.rectangle(x, y, 3, 1))
+    screen.draw(shapes.rectangle(x, y + 2, 3, 1))
+    screen.draw(shapes.rectangle(x, y + 1, 1, 1))
+    screen.draw(shapes.rectangle(x + 2, y + 1, 1, 1))
 
 
-def sans(text, x, y, size, brush, align="left"):
+def width(value):
+    screen.font = _fonts[_pixel["name"]]
+    degree = value.endswith("°")
+    if degree:
+        value = value[:-1]
+    return int(screen.measure_text(value)[0]) + (4 if degree else 0)
+
+
+def text(value, x, y, brush, align="left"):
+    """Pixel-font text at whole pixels; a trailing "°" is drawn as a ring."""
+    w = width(value)
+    if align == "right":
+        x -= w
+    elif align == "center":
+        x -= w // 2
+    x, y = int(x), int(y)
+    degree = value.endswith("°")
+    if degree:
+        value = value[:-1]
+    screen.font = _fonts[_pixel["name"]]
+    screen.brush = brush
+    screen.text(value, x, y)
+    if degree:
+        _degree(x + w - 3, y + 1, brush)
+
+
+def big(value, x, y, size, brush):
     screen.font = _fonts["sans"]
     screen.brush = brush
-    if align != "left":
-        w = screen.measure_text(text, size)[0]
-        x = x - w if align == "right" else x - w / 2
-    screen.text(text, x, y, size)
+    screen.text(value, x, y, size)
+    return screen.measure_text(value, size)[0]
 
 
 def box(x, y, w, h, brush, radius=3):
@@ -66,12 +115,12 @@ def box(x, y, w, h, brush, radius=3):
     screen.draw(shapes.rounded_rectangle(x, y, w, h, radius))
 
 
-def fit(text, size, room):
-    if width(text, size) <= room:
-        return text
-    while len(text) > 1 and width(text + "...", size) > room:
-        text = text[:-1]
-    return text.rstrip() + "..."
+def fit(value, room):
+    if width(value) <= room:
+        return value
+    while len(value) > 1 and width(value + "..") > room:
+        value = value[:-1]
+    return value.rstrip() + ".."
 
 
 # ---- screen ----------------------------------------------------------------------
@@ -85,65 +134,77 @@ def draw(view):
     else:
         _hero(view["now"], view["today"])
         _strip(view["strip"], view["can_left"], view["can_right"])
-    _footer(view)
 
 
 def _header(view):
-    clock_text = view.get("clock") or ""
-    right = W - 4
+    right = W - 3
+    clock_text = view.get("clock")
     if clock_text:
-        sans(clock_text, right, 2, 9, MUTED, "right")
-        right -= width(clock_text, 9) + 6
+        text(clock_text, right, 2, MUTED, "right")
+        right -= width(clock_text) + 3
+    # refresh / offline indicator: a dot left of the clock
+    if view.get("busy") or view.get("offline"):
+        screen.brush = ACCENT if view.get("busy") else WARN
+        screen.draw(shapes.circle(right - 2, 2 + line_height() / 2, 2))
+        right -= 7
     icon("p", 3, 2, 9, ACCENT)
-    sans(fit(view.get("city") or "Weather", 9, right - 14), 14, 2, 9, TEXT)
+    text(fit(view.get("city") or "Weather", right - 16), 14, 2, TEXT)
 
 
 def _empty(view):
-    message = view.get("message") or "Loading..."
-    sans(message, W / 2, 52, 10, WARN if view.get("failed") else MUTED, "center")
-    hint = view.get("hint")
-    if hint:
-        sans(hint, W / 2, 68, 7, MUTED, "center")
+    h = line_height()
+    y = 46
+    text(view.get("message") or "Loading..", W // 2, y, WARN if view.get("failed") else TEXT, "center")
+    for line in view.get("lines") or ():
+        y += h + 3
+        text(line, W // 2, y, MUTED, "center")
 
 
 def _hero(now, today):
-    icon(now["icon"], 6, 18, 40, tone(now["tone"], now["day"]))
-    x = 54
-    sans(now["temp"], x, 15, 28, TEXT)
-    label_x = x + width(now["temp"], 28) + 4
-    sans(fit(now["label"], 8, W - 4 - label_x), label_x, 27, 8, TEXT)
-    sans(today["hilo"], x, 44, 7, MUTED)
+    h = line_height()
+    icon(now["icon"], 4, 18, 40, tone(now["tone"], now["day"]))
+    temp_w = big(now["temp"], 48, 14, 32, TEXT)
+    # today's high / low and rain chance, right-aligned in a column
+    col = W - 3
+    y = 17
+    text(today["hi"], col, y, TEXT, "right")
+    text(today["lo"], col, y + h + 2, MUTED, "right")
     if today["rain"]:
-        sans(today["rain"], x, 53, 7, TONES["rain"])
+        ry = y + 2 * (h + 2)
+        text(today["rain"], col, ry, TONES["rain"], "right")
+        icon("o", col - width(today["rain"]) - 11, ry + 1, 9, TONES["rain"])
+    left = 48
+    label_room = W - 3 - left - max(width(today["hi"]), width(today["lo"])) - 4
+    text(fit(now["label"], max(label_room, int(temp_w))), left, 48, MUTED)
 
 
 def _strip(slots, can_left, can_right):
-    y, cell_w, cell_h, gap = 66, 28, 40, 2
-    x0 = (W - (len(slots) * cell_w + (len(slots) - 1) * gap)) / 2 if slots else 6
+    h = line_height()
+    y, cell_w, gap = 64, 34, 4
+    cell_h = H - y - 2
+    total = len(slots) * cell_w + (len(slots) - 1) * gap
+    x0 = (W - total) // 2
     for i, slot in enumerate(slots):
         x = x0 + i * (cell_w + gap)
         box(x, y, cell_w, cell_h, CELL_NOW if slot["now"] else CELL)
-        cx = x + cell_w / 2
-        sans(slot["when"], cx, y + 2, 7, MUTED, "center")
-        icon(slot["icon"], cx - 7, y + 12, 14, tone(slot["tone"], slot["day"]))
-        sans(slot["temp"], cx, y + 28, 8, TEXT, "center")
-    # small arrows show that A / C scroll the strip
-    my = y + cell_h / 2
+        cx = x + cell_w // 2
+        when = slot["when"]
+        if width(when) > cell_w - 2:
+            when = when.split(":")[0]
+        text(when, cx, y + 3, MUTED, "center")
+        icon(slot["icon"], cx - 9, y + h + 6, 18, tone(slot["tone"], slot["day"]))
+        text(slot["temp"], cx, y + cell_h - h - 3, TEXT, "center")
+    mid = y + cell_h // 2
     if can_left:
-        _chevron(3, my, -1)
+        _chevron(x0 - 3, mid, -1)
     if can_right:
-        _chevron(W - 3, my, 1)
+        _chevron(x0 + total + 3, mid, 1)
 
 
 def _chevron(x, y, direction):
+    # crisp 3-step arrow made of single pixels
     screen.brush = MUTED
-    tip = x + direction * 1.5
-    screen.draw(shapes.line(tip - direction * 3, y - 3, tip, y, 1))
-    screen.draw(shapes.line(tip, y, tip - direction * 3, y + 3, 1))
-
-
-def _footer(view):
-    sans("Open-Meteo.com", 4, 110, 6, MUTED)
-    status = view.get("status") or ""
-    if status:
-        sans(status, W - 4, 110, 6, WARN if view.get("offline") else MUTED, "right")
+    for i in range(3):
+        px = x - direction * i
+        screen.draw(shapes.rectangle(px, y - 2 + i, 1, 1))
+        screen.draw(shapes.rectangle(px, y + 2 - i, 1, 1))

@@ -18,16 +18,18 @@ import wmo
 
 APP_DIR = os.getcwd()   # main.py changes into the app's folder before importing it
 
-screen.antialias = Image.X2
+# X4 measured sharpest on the badge (about 35 ms a frame, vs 28 ms at X2).
+screen.antialias = Image.X4
 ui.init(
     picovector.Font.load(APP_DIR + "/weather-icons.af"),
     picovector.Font.load("/system/assets/fonts/MonaSans-Medium.af"),
+    "nope",
 )
 
 REFRESH_EVERY_MS = 30 * 60 * 1000
 GEO_EVERY_MS = 6 * 60 * 60 * 1000
 RETRY_MS = (60_000, 120_000, 300_000)
-STRIP_SLOTS = 5
+STRIP_SLOTS = 4
 STRIP_STEP = 3          # hours per A / C press
 
 # ---- state ----------------------------------------------------------------------
@@ -105,31 +107,26 @@ def _slot_view(slot, when):
 def build_view(ticks):
     rec, place = cache["rec"], cache["place"]
     now = clock.now(ticks)
-    view = {"city": place["city"] if place else None}
-    if fetcher is not None:
-        view["status"] = fetcher.label + "..."
-    elif error and rec:
-        view["status"] = "Offline"
-        view["offline"] = True
-        if cache["at"]:
-            view["status"] += " · " + _hhmm(cache["at"], rec["off"])
-    elif rec and cache["at"]:
-        view["status"] = ("Updated " if fresh else "Saved ") + _hhmm(cache["at"], rec["off"])
+    view = {"city": place["city"] if place else None,
+            "busy": fetcher is not None,
+            "offline": fetcher is None and bool(error) and rec is not None}
     if rec is None:
         view["now"] = None
         if error:
             view["message"], view["failed"] = error, True
-            view["hint"] = "B: try again"
+            view["lines"] = ("B: try again", "Data: " + forecast.SOURCE)
         else:
-            view["message"] = "Loading..."
+            view["message"] = fetcher.label + ".." if fetcher else "Loading.."
+            view["lines"] = ("Data: " + forecast.SOURCE,)
         return view
 
     view["clock"] = _hhmm(now, rec["off"])
     view["now"] = _slot_view(forecast.current(rec, now), "Now")
     day = rec["day"]
     view["today"] = {
-        "hilo": "H %s  L %s" % (_temp(day.get("hi")), _temp(day.get("lo"))),
-        "rain": None if day.get("pp") is None else "Rain %d%%" % day["pp"],
+        "hi": "H " + _temp(day.get("hi")),
+        "lo": "L " + _temp(day.get("lo")),
+        "rain": None if day.get("pp") is None else "%d%%" % day["pp"],
     }
     strip = []
     for ahead, slot in forecast.strip(rec, now, first, STRIP_SLOTS):
