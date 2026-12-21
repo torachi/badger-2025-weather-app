@@ -1,17 +1,19 @@
 # Weather for the GitHub Universe 2025 badge: today's weather and the next few
 # hours where you are (estimated from your public IP address).
 #
-# Buttons: A / C scroll the hourly strip, B refreshes now, HOME returns to the
-# menu. Data by Open-Meteo.com (CC BY 4.0); location by freeipapi.com.
+# Buttons: A / C scroll the hourly strip, B refreshes now, UP opens the
+# bedtime settings, HOME returns to the menu. The screen is light by day, dark
+# by night and dim at bedtime. Data by Open-Meteo.com (CC BY 4.0); location by freeipapi.com.
 
 import gc
 import os
 
-from badgeware import io, Image, State, screen
+from badgeware import io, Image, State, screen, display
 import picovector
 
 import clock
 import forecast
+import mode
 import net
 import ui
 import wmo
@@ -31,6 +33,7 @@ GEO_EVERY_MS = 6 * 60 * 60 * 1000
 RETRY_MS = (60_000, 120_000, 300_000)
 STRIP_SLOTS = 4
 STRIP_STEP = 3          # hours per A / C press
+WAKE_MS = 30_000        # a button press brightens the bedtime screen this long
 
 # ---- state ----------------------------------------------------------------------
 
@@ -44,6 +47,12 @@ if not forecast.valid(cache.get("rec")):
 if not isinstance(cache.get("at"), int):
     cache["at"] = None
 
+cfg = {"sleep_from": mode.DEFAULT_FROM, "sleep_to": mode.DEFAULT_TO}
+State.load("weather_cfg", cfg)
+for _key, _default in (("sleep_from", mode.DEFAULT_FROM), ("sleep_to", mode.DEFAULT_TO)):
+    if not mode.valid_minute(cfg.get(_key)):
+        cfg[_key] = _default
+
 fetcher = None
 shown_state = None       # the refresh step whose label is on screen
 failures = 0
@@ -52,6 +61,11 @@ last_geo = None          # ticks of the last location lookup
 fresh = False            # True once a refresh succeeded in this session
 error = None
 first = 0                # strip start, in hours after now
+settings_open = False
+selected = 0             # settings row
+woken_until = 0          # ticks; brightened bedtime screen until then
+current_mode = None
+backlight = None
 
 
 def start_refresh(ticks):
@@ -140,16 +154,58 @@ def build_view(ticks):
     return view
 
 
-# ---- app entry points --------------------------------------------------------------
+# ---- display mode ------------------------------------------------------------------
 
-def init():
-    pass
+def apply_mode(ticks):
+    """Pick light / dark / bedtime, then set the palette and backlight if they changed."""
+    global current_mode, backlight
+    rec = cache["rec"]
+    now = clock.now(ticks)
+    if rec is None:
+        name = mode.pick(None, 0, None, cfg["sleep_from"], cfg["sleep_to"])
+    else:
+        name = mode.pick(now, rec["off"], rec.get("sun"), cfg["sleep_from"], cfg["sleep_to"])
+    if name != current_mode:
+        current_mode = name
+        ui.set_theme("light" if name == mode.LIGHT else "dark")
+    level = mode.BRIGHTNESS[name]
+    if name == mode.SLEEP and ticks < woken_until:
+        level = mode.BRIGHTNESS[mode.DARK]
+    if level != backlight:
+        backlight = level
+        display.backlight(level)
 
 
-def update():
-    global first, shown_state, next_refresh
-    ticks = io.ticks
+SETTINGS_ROWS = (("Bedtime from", "sleep_from"), ("Bedtime until", "sleep_to"))
+MODE_NAMES = {mode.LIGHT: "Light", mode.DARK: "Dark", mode.SLEEP: "Bedtime"}
 
+
+def settings_input():
+    global settings_open, selected
+    if io.BUTTON_UP in io.pressed:
+        selected = (selected - 1) % len(SETTINGS_ROWS)
+    if io.BUTTON_DOWN in io.pressed:
+        selected = (selected + 1) % len(SETTINGS_ROWS)
+    key = SETTINGS_ROWS[selected][1]
+    if io.BUTTON_A in io.pressed:
+        cfg[key] = (cfg[key] - mode.STEP_MIN) % 1440
+    if io.BUTTON_C in io.pressed:
+        cfg[key] = (cfg[key] + mode.STEP_MIN) % 1440
+    if io.BUTTON_B in io.pressed:
+        settings_open = False
+        try:
+            State.save("weather_cfg", cfg)
+        except OSError as e:
+            print("[weather] save settings failed:", repr(e))
+
+
+def settings_view():
+    return {"rows": [(label, mode.hhmm(cfg[key])) for label, key in SETTINGS_ROWS],
+            "selected": selected, "mode": MODE_NAMES.get(current_mode, "")}
+
+
+def main_input(ticks):
+    global first, next_refresh, settings_open, selected
     rec = cache["rec"]
     if rec is not None:
         limit = forecast.max_first(rec, clock.now(ticks), STRIP_SLOTS)
@@ -160,6 +216,31 @@ def update():
         first = min(first, limit)
     if io.BUTTON_B in io.pressed and fetcher is None:
         next_refresh = ticks
+    if io.BUTTON_UP in io.pressed:
+        settings_open = True
+        selected = 0
+
+
+# ---- app entry points --------------------------------------------------------------
+
+def init():
+    pass
+
+
+def update():
+    global shown_state, woken_until
+    ticks = io.ticks
+
+    if io.pressed:
+        if current_mode == mode.SLEEP and ticks >= woken_until:
+            # At bedtime the first press only lights the screen up.
+            woken_until = ticks + WAKE_MS
+        else:
+            woken_until = ticks + WAKE_MS
+            if settings_open:
+                settings_input()
+            else:
+                main_input(ticks)
 
     if fetcher is None and ticks >= next_refresh:
         start_refresh(ticks)
@@ -172,7 +253,11 @@ def update():
         else:
             shown_state = fetcher.state
 
-    ui.draw(build_view(ticks))
+    apply_mode(ticks)
+    if settings_open:
+        ui.settings(settings_view())
+    else:
+        ui.draw(build_view(ticks))
 
 
 def on_exit():

@@ -12,24 +12,46 @@ W, H = 160, 120
 FONT_DIR = "/system/assets/fonts/"
 PIXEL_FONTS = ("ark", "nope", "torch", "kobold", "loser", "match", "teatime")
 
-BG = brushes.color(13, 17, 23)
-CELL = brushes.color(30, 37, 48)
-CELL_NOW = brushes.color(36, 52, 76)
-TEXT = brushes.color(230, 237, 243)
-MUTED = brushes.color(165, 173, 183)
-ACCENT = brushes.color(88, 166, 255)
-WARN = brushes.color(255, 166, 87)
+def _rgb(values):
+    return {key: brushes.color(*rgb) for key, rgb in values.items()}
 
-TONES = {
-    "sun": brushes.color(255, 172, 40),
-    "moon": brushes.color(225, 222, 180),
-    "cloud": brushes.color(190, 200, 214),
-    "rain": brushes.color(96, 170, 255),
-    "ice": brushes.color(150, 220, 255),
-    "snow": brushes.color(215, 238, 255),
-    "storm": brushes.color(255, 150, 50),
-    "fog": brushes.color(160, 168, 178),
+
+# Dark is the 2026 app's palette. Light keeps every text colour at 4.5:1 or
+# better on its background, and darkens the icon tones so they read on white.
+THEMES = {
+    "dark": {
+        "ui": _rgb({"bg": (13, 17, 23), "cell": (30, 37, 48), "cell_now": (36, 52, 76),
+                    "text": (230, 237, 243), "muted": (165, 173, 183),
+                    "accent": (88, 166, 255), "warn": (255, 166, 87)}),
+        "tones": _rgb({"sun": (255, 172, 40), "moon": (225, 222, 180), "cloud": (190, 200, 214),
+                       "rain": (96, 170, 255), "ice": (150, 220, 255), "snow": (215, 238, 255),
+                       "storm": (255, 150, 50), "fog": (160, 168, 178)}),
+    },
+    "light": {
+        "ui": _rgb({"bg": (246, 248, 250), "cell": (225, 230, 237), "cell_now": (205, 224, 247),
+                    "text": (20, 24, 30), "muted": (80, 88, 98),
+                    "accent": (9, 105, 218), "warn": (188, 76, 0)}),
+        "tones": _rgb({"sun": (220, 128, 0), "moon": (120, 112, 60), "cloud": (100, 112, 128),
+                       "rain": (20, 104, 214), "ice": (0, 128, 176), "snow": (70, 128, 184),
+                       "storm": (200, 90, 0), "fog": (110, 118, 128)}),
+    },
 }
+
+BG = CELL = CELL_NOW = TEXT = MUTED = ACCENT = WARN = None
+TONES = {}
+
+
+def set_theme(name):
+    """Switch every colour below to the "light" or "dark" palette."""
+    global BG, CELL, CELL_NOW, TEXT, MUTED, ACCENT, WARN, TONES
+    theme = THEMES[name]
+    c = theme["ui"]
+    BG, CELL, CELL_NOW = c["bg"], c["cell"], c["cell_now"]
+    TEXT, MUTED, ACCENT, WARN = c["text"], c["muted"], c["accent"], c["warn"]
+    TONES = theme["tones"]
+
+
+set_theme("dark")
 
 _fonts = {}
 _pixel = {"name": None, "h": 11}
@@ -208,3 +230,23 @@ def _chevron(x, y, direction):
         px = x - direction * i
         screen.draw(shapes.rectangle(px, y - 2 + i, 1, 1))
         screen.draw(shapes.rectangle(px, y + 2 - i, 1, 1))
+
+
+# ---- settings ----------------------------------------------------------------------
+
+def settings(view):
+    """Bedtime settings: view = {rows: [(label, value)], selected, mode}."""
+    screen.brush = BG
+    screen.clear()
+    h = line_height()
+    text("Settings", 6, 4, TEXT)
+    text(view["mode"], W - 6, 4, MUTED, "right")
+    y = 24
+    for i, (label, value) in enumerate(view["rows"]):
+        selected = i == view["selected"]
+        box(4, y, W - 8, h + 8, CELL_NOW if selected else CELL)
+        text(label, 10, y + 4, TEXT if selected else MUTED)
+        text(value, W - 10, y + 4, ACCENT if selected else TEXT, "right")
+        y += h + 12
+    text("A/C: change", 6, H - 2 * h - 6, MUTED)
+    text("B: back", 6, H - h - 3, MUTED)

@@ -13,6 +13,8 @@ HOURS = 24          # hourly slots fetched (the strip scrolls through them)
 CURRENT = ("temperature_2m", "weather_code", "is_day")
 HOURLY = ("temperature_2m", "weather_code", "is_day", "precipitation_probability")
 DAILY = ("temperature_2m_max", "temperature_2m_min", "precipitation_probability_max")
+# Sunrise and sunset (Unix seconds) pick the light or dark theme.
+SUN = ("sunrise", "sunset")
 
 # Short keys keep the cached JSON and the in-memory lists small.
 _SHORT = {
@@ -32,7 +34,7 @@ def build_url(lat, lon):
     return (BASE + "?latitude=" + _fmt_coord(lat) + "&longitude=" + _fmt_coord(lon) +
             "&current=" + ",".join(CURRENT) +
             "&hourly=" + ",".join(HOURLY) +
-            "&daily=" + ",".join(DAILY) +
+            "&daily=" + ",".join(DAILY + SUN) +
             "&forecast_hours=%d&forecast_days=1" % HOURS +
             "&timezone=auto&timeformat=unixtime")
 
@@ -78,6 +80,18 @@ def _series(block, names, limit):
     return out
 
 
+def _sun(daily):
+    """[sunrise, sunset] for the first day, or None (polar day/night, bad data)."""
+    out = []
+    for name in SUN:
+        values = daily.get(name) if isinstance(daily, dict) else None
+        try:
+            out.append(_time(values[0]))
+        except (TypeError, IndexError, ValueError):
+            return None
+    return out if out[0] < out[1] else None
+
+
 def parse(payload):
     """Open-Meteo JSON for one location -> record {off, now, h, day}."""
     if not isinstance(payload, dict):
@@ -93,6 +107,7 @@ def parse(payload):
         "off": offset,
         "h": hourly,
         "day": {key: daily[key][0] for key in ("time", "hi", "lo", "pp")},
+        "sun": _sun(payload.get("daily")),
         "now": None,
     }
     current = payload.get("current")

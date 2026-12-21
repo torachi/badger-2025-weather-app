@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "weather"))
 import clock  # noqa: E402
 import forecast  # noqa: E402
 import geo  # noqa: E402
+import mode  # noqa: E402
 import net  # noqa: E402
 import wmo  # noqa: E402
 
@@ -79,6 +80,56 @@ class ForecastTest(unittest.TestCase):
         rec = forecast.parse(data)
         self.assertIsNone(rec["h"]["t"][0])
         self.assertIsNone(rec["h"]["c"][1])
+
+
+class SunTest(unittest.TestCase):
+    def test_sunrise_sunset_parsed(self):
+        rec = forecast.parse(OM)
+        self.assertEqual(rec["sun"], [OM["daily"]["sunrise"][0], OM["daily"]["sunset"][0]])
+
+    def test_missing_sun_is_none(self):
+        data = json.loads(json.dumps(OM))
+        del data["daily"]["sunset"]
+        self.assertIsNone(forecast.parse(data)["sun"])
+
+
+JST = 32400
+# 2026-12-21 00:00 JST
+MIDNIGHT = 1797778800
+SUN = [OM["daily"]["sunrise"][0], OM["daily"]["sunset"][0]]   # about 06:47 and 16:31 JST
+
+
+def at(hour, minute=0, days=0):
+    return MIDNIGHT + days * 86400 + hour * 3600 + minute * 60
+
+
+class ModeTest(unittest.TestCase):
+    def pick(self, now, start=23 * 60, end=7 * 60):
+        return mode.pick(now, JST, SUN, start, end)
+
+    def test_day_night_bedtime(self):
+        self.assertEqual(self.pick(at(12)), mode.LIGHT)
+        self.assertEqual(self.pick(at(18)), mode.DARK)
+        self.assertEqual(self.pick(at(23, 30)), mode.SLEEP)
+        self.assertEqual(self.pick(at(3)), mode.SLEEP)
+        self.assertEqual(self.pick(at(7)), mode.LIGHT)     # bedtime ends at 07:00, sun is up
+
+    def test_cached_sun_works_on_later_days(self):
+        self.assertEqual(self.pick(at(12, days=3)), mode.LIGHT)
+        self.assertEqual(self.pick(at(20, days=3)), mode.DARK)
+
+    def test_window_not_wrapping_and_empty(self):
+        self.assertEqual(self.pick(at(13), 12 * 60, 14 * 60), mode.SLEEP)
+        self.assertEqual(self.pick(at(3), 0, 0), mode.DARK)
+
+    def test_unknown_clock_or_sun(self):
+        self.assertEqual(mode.pick(None, JST, SUN, 0, 60), mode.DARK)
+        self.assertEqual(mode.pick(at(12), JST, None, 23 * 60, 7 * 60), mode.DARK)
+
+    def test_valid_minute(self):
+        self.assertTrue(mode.valid_minute(1410))
+        for bad in (1440, -30, 15, True, "60", None):
+            self.assertFalse(mode.valid_minute(bad))
 
 
 class GeoTest(unittest.TestCase):
