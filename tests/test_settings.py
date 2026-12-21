@@ -48,7 +48,7 @@ class Menu:
         self.frame()
 
     def row(self):
-        view = self.menu.view("")
+        view = self.menu.view()
         return view["title"], view["rows"][view["selected"]]
 
 
@@ -75,53 +75,70 @@ class SettingsTest(unittest.TestCase):
     def test_bedtime_tap_15_hold_hours(self):
         m = Menu()
         self.go_to(m, "Bedtime from")
-        m.tap("B")
+        m.tap("C")
         self.assertEqual(m.cfg["sleep_from"], 23 * 60 + 15)
         m.tap("A")
         m.tap("A")
         self.assertEqual(m.cfg["sleep_from"], 22 * 60 + 45)
-        m.hold("B", 1000)          # 380 ms delay, then an hour every 250 ms
+        m.hold("C", 1000)          # 380 ms delay, then an hour every 250 ms
         self.assertEqual(m.cfg["sleep_from"], (22 * 60 + 45 + 15 + 3 * 60) % 1440)
 
     def test_theme_cycles_both_ways(self):
         m = Menu()
-        m.tap("B")
+        self.go_to(m, "Theme")
+        m.tap("C")
         self.assertEqual(m.cfg["theme"], mode.LIGHT)
         m.tap("A")
         m.tap("A")
         self.assertEqual(m.cfg["theme"], mode.DARK)
 
+    def test_b_does_not_change_values(self):
+        m = Menu()
+        self.go_to(m, "Theme")
+        m.tap("B")
+        self.assertEqual(m.cfg["theme"], mode.AUTO)
+        self.assertIsNone(m.result)
+
     def test_units_toggle(self):
         m = Menu()
-        for _ in range(4):
-            m.tap("DOWN")      # Theme, from, until, Location -> Units
+        self.go_to(m, "Units")
         self.assertEqual(m.row(), ("Settings", ("Units", "°C")))
-        m.tap("B")
+        m.tap("C")
         self.assertEqual(m.cfg["unit"], "F")
         m.tap("A")
         self.assertEqual(m.cfg["unit"], "C")
 
     def test_auto_switch_interval_cycles_both_ways(self):
         m = Menu()
-        for _ in range(5):
-            m.tap("DOWN")      # ... Units -> Auto switch
+        self.go_to(m, "Auto switch")
         self.assertEqual(m.row(), ("Settings", ("Auto switch", "10s")))
-        m.tap("B")
+        m.tap("C")
         self.assertEqual(m.cfg["cycle"], 20)
         m.tap("A")
         m.tap("A")
         self.assertEqual(m.cfg["cycle"], 60)
 
-    def test_c_closes(self):
+    def test_hold_b_closes(self):
         m = Menu()
-        m.frame(("C",))
+        self.assertEqual(m.row(), ("Settings", ("Theme", "Auto")))
+        m.frame(("B",))
+        for _ in range(1000 // 20):
+            m.frame(held=("B",))
+            if m.result:
+                break
         self.assertEqual(m.result, "close")
+
+    def test_c_and_a_do_not_close(self):
+        m = Menu()
+        m.tap("C")
+        m.tap("A")
+        self.assertIsNone(m.result)
 
     def test_add_city_from_catalog(self):
         m = Menu()
         self.go_to(m, "Cities")
         m.tap("B")
-        self.assertEqual(m.row()[0], "Cities")
+        self.assertEqual(m.row(), ("Cities", ("Tokyo", ">")))
         self.go_to(m, "+ Add city")
         m.tap("B")
         self.assertEqual(m.row(), ("Add city", ("Japan", ">")))
@@ -140,7 +157,7 @@ class SettingsTest(unittest.TestCase):
         self.go_to(m, "+ Add city")
         m.tap("B")
         m.tap("B")
-        names = [label for label, _ in m.menu.view("")["rows"]]
+        names = [label for label, _ in m.menu.view()["rows"]]
         self.assertNotIn("Tokyo", names)
 
     def test_no_add_row_at_limit(self):
@@ -148,7 +165,7 @@ class SettingsTest(unittest.TestCase):
         m = Menu(cities=full)
         self.go_to(m, "Cities")
         m.tap("B")
-        self.assertNotIn("+ Add city", [label for label, _ in m.menu.view("")["rows"]])
+        self.assertNotIn("+ Add city", [label for label, _ in m.menu.view()["rows"]])
 
     def test_move_and_remove(self):
         m = Menu(cities=[places.city("A", 1, 1), places.city("B", 2, 2)])
@@ -164,6 +181,7 @@ class SettingsTest(unittest.TestCase):
         self.go_to(m, "Remove")
         m.tap("B")
         self.assertEqual([c["name"] for c in m.cities], ["A"])
+        self.assertEqual(m.row(), ("Cities", ("A", ">")))
 
     def test_keep_one_location(self):
         m = Menu(location=False)
@@ -176,33 +194,47 @@ class SettingsTest(unittest.TestCase):
 
         m = Menu(cities=[])
         self.go_to(m, "Location")
-        m.tap("B")
+        m.tap("C")
         self.assertTrue(m.cfg["location"])           # no city: Location stays on
 
-    def test_c_closes_from_a_submenu(self):
+    def test_hold_b_goes_back(self):
         m = Menu()
         self.go_to(m, "Cities")
         m.tap("B")
         m.tap("B")                 # into Tokyo's actions
-        m.frame(("C",))
-        self.assertEqual(m.result, "close")
+        self.assertEqual(m.row()[0], "Tokyo")
+        m.hold("B", 1100)
+        self.assertEqual(m.row()[0], "Cities")
+        self.assertEqual([c["name"] for c in m.cities], ["Tokyo"])   # the hold chose nothing
+        m.hold("B", 1100)
+        self.assertEqual(m.row()[0], "Settings")
+        self.assertIsNone(m.result)
+        self.assertEqual(m.menu.view()["hint"], "Hold B: Done")
+
+    def test_c_chooses_and_a_goes_back_in_submenus(self):
+        m = Menu()
+        self.go_to(m, "Cities")
+        m.tap("C")                 # open Cities
+        self.assertEqual(m.row()[0], "Cities")
+        m.tap("C")                 # open Tokyo
+        self.assertEqual(m.row()[0], "Tokyo")
+        m.tap("A")
+        self.assertEqual(m.row()[0], "Cities")
+        m.tap("A")
+        self.assertEqual(m.row()[0], "Settings")
+        m.tap("A")                 # on the first screen A is "previous value" only
+        self.assertIsNone(m.result)
 
     def test_key_labels(self):
         m = Menu()
-        self.assertEqual(m.menu.view("")["keys"], ("<", ">", "Done"))
+        self.assertEqual(m.menu.view()["keys"], ("<", "", ">"))
         self.go_to(m, "Bedtime from")
-        self.assertEqual(m.menu.view("")["keys"], ("-15m", "+15m", "Done"))
+        self.assertEqual(m.menu.view()["keys"], ("-15m", "", "+15m"))
         self.go_to(m, "Cities")
-        self.assertEqual(m.menu.view("")["keys"], ("", "Open", "Done"))
+        self.assertEqual(m.menu.view()["keys"], ("", "", "Open"))
         m.tap("B")
-        self.assertEqual(m.menu.view("")["keys"], ("Back", "Open", "Done"))
-
-    def test_a_goes_back(self):
-        m = Menu()
-        self.go_to(m, "Cities")
-        m.tap("B")
-        m.tap("A")
-        self.assertEqual(m.row()[0], "Settings")
+        self.assertEqual(m.menu.view()["keys"], ("Back", "", "Open"))
+        self.assertEqual(m.menu.view()["hint"], "Hold B: Back")
 
 
 if __name__ == "__main__":

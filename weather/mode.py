@@ -11,9 +11,9 @@ AUTO = "auto"
 THEMES = (AUTO, LIGHT, DARK)   # Settings > Theme: follow the sun, or fixed
 
 # Backlight, 0..1. On the 2025 badge the screen goes dark at 0.42 and below,
-# so the usable range is about 0.43..1.0. Bedtime 0.5 was judged comfortable
+# so the usable range is about 0.43..1.0. Bedtime 0.45 (amber only) was judged comfortable
 # on the badge; dark sits between it and the full brightness of light mode.
-BRIGHTNESS = {LIGHT: 1.0, DARK: 0.75, SLEEP: 0.5}
+BRIGHTNESS = {LIGHT: 1.0, DARK: 0.75, SLEEP: 0.45}
 
 STEP_MIN = 15                 # bedtime times: a tap moves 15 minutes...
 FAST_STEP_MIN = 60            # ...and holding the button moves an hour at a time

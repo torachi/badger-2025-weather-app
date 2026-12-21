@@ -34,12 +34,22 @@ THEMES = {
     },
 }
 
+# Bedtime: one amber for every letter and icon, on near-black; only the panel
+# cells keep a faint amber so the strip and the chosen menu row still show.
+_AMBER = (255, 168, 40)
+THEMES["night"] = {
+    "ui": _rgb({"bg": (8, 5, 0), "cell": (30, 19, 4), "cell_now": (58, 37, 8),
+                "text": _AMBER, "muted": _AMBER, "accent": _AMBER, "warn": _AMBER}),
+    "tones": _rgb({key: _AMBER for key in
+                   ("sun", "moon", "cloud", "rain", "ice", "snow", "storm", "fog")}),
+}
+
 BG = CELL = CELL_NOW = TEXT = MUTED = ACCENT = WARN = None
 TONES = {}
 
 
 def set_theme(name):
-    """Switch every colour below to the "light" or "dark" palette."""
+    """Switch every colour below to the "light", "dark" or "night" palette."""
     global BG, CELL, CELL_NOW, TEXT, MUTED, ACCENT, WARN, TONES
     theme = THEMES[name]
     c = theme["ui"]
@@ -286,8 +296,9 @@ def _header(view):
         box(tag_x, 2, tag_w, 12, ACCENT, 2)
         with small_font():
             text("AUTO", tag_x + 3, 4, BG)
-        screen.brush = ACCENT
-        screen.draw(shapes.rectangle(0, 16, int(W * auto), 1))
+        if not view.get("night"):           # no moving bar at bedtime
+            screen.brush = ACCENT
+            screen.draw(shapes.rectangle(0, 16, int(W * auto), 1))
 
 
 def _empty(view):
@@ -389,13 +400,15 @@ def _chevron(x, y, direction):
 # ---- menus ------------------------------------------------------------------------
 
 def menu(view):
-    """A scrolling list: view = {title, right, rows: [(label, value)], selected, hint}."""
+    """A scrolling list: view = {title, hint, rows: [(label, value)], selected, keys}."""
     screen.brush = BG
     screen.clear()
     h = line_height()
-    text(fit(view["title"], 100), 5, 3, TEXT)
-    if view.get("right"):
-        text(view["right"], W - 5, 3, MUTED, "right")
+    text(fit(view["title"], 80), 5, 3, TEXT)
+    if view.get("hint"):
+        # how to leave this screen, small at the top right
+        with small_font():
+            text(view["hint"], W - 5, 5, MUTED, "right")
     top, row_h = 20, h + 5
     keys_y = H - h - 5           # key labels, with a small arrow under each
     visible = max(1, (keys_y - 2 - top) // row_h)
