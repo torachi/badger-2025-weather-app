@@ -2,15 +2,12 @@
 # shown pixel-doubled on the 320x240 LCD). Everything here reads a plain
 # `view` dict built by __init__.py.
 #
-# Small vector text turns to mush at this resolution, so all text is set in a
-# pixel font at whole-pixel positions; only the big temperature and the icons
-# are vector.
+# Text is vector Mona Sans Bold; the big temperature has its own digits font.
 
-from badgeware import screen, brushes, shapes, PixelFont
+from badgeware import screen, brushes, shapes
 
 W, H = 160, 120
-FONT_DIR = "/system/assets/fonts/"
-PIXEL_FONTS = ("ark", "nope", "torch", "kobold", "loser", "match", "teatime")
+SOURCE = "Open-Meteo.com"
 
 def _rgb(values):
     return {key: brushes.color(*rgb) for key, rgb in values.items()}
@@ -54,26 +51,39 @@ def set_theme(name):
 set_theme("dark")
 
 _fonts = {}
-_pixel = {"name": None, "h": 11}
+
+# Text is set in Mona Sans Bold (sans-bold.af, built by tools/build_fonts.py):
+# at this resolution the bold strokes stay solid where lighter weights blur.
+# Each style has a font size and a line height; layout works in line heights,
+# and the baseline sits at 80% of the line.
+STYLES = {"normal": (13, 13), "small": (11, 9), "tiny": (9, 8)}   # (font size, line height)
+_style = {"name": "normal"}
 
 
-def init(icons, sans, pixel="ark"):
+def init(icons, digits, sans):
     _fonts["icons"] = icons
-    _fonts["sans"] = sans
-    use(pixel)
+    _fonts["digits"] = digits
+    _fonts["text"] = sans
 
 
-def use(name):
-    """Switch the pixel font used for all small text."""
-    if name not in _fonts:
-        _fonts[name] = PixelFont.load(FONT_DIR + name + ".ppf")
-    _pixel["name"] = name
-    screen.font = _fonts[name]
-    _pixel["h"] = int(screen.measure_text("Ag")[1])
+class small_font:
+    """`with small_font():` sets text in the smaller style of the hourly /
+    daily panel (or `small_font("tiny")`, the credit's), and restores the
+    previous style afterwards."""
+
+    def __init__(self, name="small"):
+        self.name = name
+
+    def __enter__(self):
+        self.saved = _style["name"]
+        _style["name"] = self.name
+
+    def __exit__(self, *exc):
+        _style["name"] = self.saved
 
 
 def line_height():
-    return _pixel["h"]
+    return STYLES[_style["name"]][1]
 
 
 def tone(key, is_day=True):
@@ -91,7 +101,7 @@ def icon(char, x, y, size, brush):
 
 
 def _degree(x, y, brush):
-    # The pixel fonts have no degree sign: a crisp 3x3 ring instead.
+    # The text font has no degree sign: a crisp 3x3 ring instead.
     screen.brush = brush
     screen.draw(shapes.rectangle(x, y, 3, 1))
     screen.draw(shapes.rectangle(x, y + 2, 3, 1))
@@ -99,37 +109,98 @@ def _degree(x, y, brush):
     screen.draw(shapes.rectangle(x + 2, y + 1, 1, 1))
 
 
+def baseline_offset():
+    """Rows from a text line's y to its baseline."""
+    return int(line_height() * 0.8)
+
+
+def cap_offset():
+    """Rows from a text line's y to the top of its capitals and digits
+    (5/8 of the font size above the baseline)."""
+    size = STYLES[_style["name"]][0]
+    return baseline_offset() - (size * 5 + 4) // 8
+
+
+def _measure(part, size):
+    screen.font = _fonts["text"]
+    return int(screen.measure_text(part, size)[0] + 0.5)
+
+
 def width(value):
-    screen.font = _fonts[_pixel["name"]]
-    degree = value.endswith("°")
-    if degree:
-        value = value[:-1]
-    return int(screen.measure_text(value)[0]) + (4 if degree else 0)
+    """Text width; each "°" counts as a 3-pixel ring plus a gap."""
+    size = STYLES[_style["name"]][0]
+    total = 0
+    parts = value.split("°")
+    for i, part in enumerate(parts):
+        if part:
+            total += _measure(part, size)
+        if i < len(parts) - 1:
+            total += 4
+    return total
 
 
 def text(value, x, y, brush, align="left"):
-    """Pixel-font text at whole pixels; a trailing "°" is drawn as a ring."""
+    """Text whose line starts at y; each "°" is drawn as a ring."""
+    size, h = STYLES[_style["name"]]
     w = width(value)
     if align == "right":
         x -= w
     elif align == "center":
         x -= w // 2
-    x, y = int(x), int(y)
+    x = int(x)
+    base = int(y) + baseline_offset()
+    parts = value.split("°")
+    for i, part in enumerate(parts):
+        if part:
+            screen.font = _fonts["text"]
+            screen.brush = brush
+            screen.text(part, x, base - size, size)
+            x += _measure(part, size)
+        if i < len(parts) - 1:
+            _degree(x + 1, base - int(size * 0.62), brush)
+            x += 4
+
+
+def _unit_size(size):
+    return size * 9 // 20
+
+
+def big_width(value, size, unit=""):
+    screen.font = _fonts["digits"]
+    w = screen.measure_text(value.rstrip("°"), size)[0]
+    if value.endswith("°"):
+        w += size / 5 + 2
+        if unit:
+            screen.font = _fonts["text"]
+            w += screen.measure_text(unit, _unit_size(size))[0]
+    return w
+
+
+def big(value, x, y, size, brush, unit=""):
+    """Big digits; a trailing "°" (not in the font) becomes a drawn ring, and
+    `unit` ("C" / "F") follows it, its top level with the digits'."""
     degree = value.endswith("°")
-    if degree:
-        value = value[:-1]
-    screen.font = _fonts[_pixel["name"]]
-    screen.brush = brush
-    screen.text(value, x, y)
-    if degree:
-        _degree(x + w - 3, y + 1, brush)
-
-
-def big(value, x, y, size, brush):
-    screen.font = _fonts["sans"]
+    value = value.rstrip("°")
+    screen.font = _fonts["digits"]
     screen.brush = brush
     screen.text(value, x, y, size)
-    return screen.measure_text(value, size)[0]
+    w = screen.measure_text(value, size)[0]
+    if degree:
+        r = size / 10
+        top = y + size * 3 // 8           # the digits' top edge
+        cx, cy = x + w + r + 1, top + r
+        screen.draw(shapes.circle(cx, cy, r))
+        screen.brush = BG
+        screen.draw(shapes.circle(cx, cy, r * 0.45))
+        w += 2 * r + 2
+        if unit:
+            us = _unit_size(size)
+            screen.font = _fonts["text"]
+            screen.brush = brush
+            # cap height is 5/8 of the size: put the cap top on the digits' top
+            screen.text(unit, x + w, top - us * 3 // 8, us)
+            w += screen.measure_text(unit, us)[0]
+    return w
 
 
 def box(x, y, w, h, brush, radius=3):
@@ -154,7 +225,7 @@ def draw(view):
     if view.get("now") is None:
         _empty(view)
     else:
-        _hero(view["now"], view["today"])
+        _hero(view["now"], view["today"], view.get("unit", ""))
         _strip(view["strip"], view["can_left"], view["can_right"])
 
 
@@ -177,11 +248,18 @@ def _header(view):
     here = view.get("here")
     x = 14 if here else 4
 
+    auto = view.get("auto")
     right = W - 3
     if clock_text:
         right -= width(clock_text) + 3
     if dot:
         right -= 7
+    tag_x = right
+    if auto is not None:
+        with small_font():
+            tag_w = width("AUTO") + 6
+        tag_x = right - tag_w
+        right = tag_x - 3
     room = right - 2 - x
 
     overflow = width(name) - room
@@ -202,6 +280,14 @@ def _header(view):
         screen.draw(shapes.circle(right + 5, 2 + line_height() / 2, 2))
     if here:
         icon("p", 3, 2, 9, ACCENT)
+    if auto is not None:
+        # "AUTO" while locations switch by themselves (hold UP / DOWN), and the
+        # time to the next switch as a bar under the header
+        box(tag_x, 2, tag_w, 12, ACCENT, 2)
+        with small_font():
+            text("AUTO", tag_x + 3, 4, BG)
+        screen.brush = ACCENT
+        screen.draw(shapes.rectangle(0, 16, int(W * auto), 1))
 
 
 def _empty(view):
@@ -213,43 +299,51 @@ def _empty(view):
         text(line, W // 2, y, MUTED, "center")
 
 
-def _hero(now, today):
+# The hourly / daily panel along the bottom, sized to its contents; the hero
+# above gets the rest.
+STRIP_Y = 74
+CELL_W, CELL_GAP, CELL_PAD, CELL_ICON = 34, 4, 3, 18
+
+
+BIG_Y, BIG_SIZE = 17, 38    # the big temperature's text origin and full size
+
+
+def _hero(now, today, unit):
     h = line_height()
-    icon(now["icon"], 4, 18, 40, tone(now["tone"], now["day"]))
-    temp_w = big(now["temp"], 48, 14, 32, TEXT)
-    # today's high / low and rain chance, right-aligned in a column
+    icon(now["icon"], 3, 20, 46, tone(now["tone"], now["day"]))
+    # the right column's widest line limits the big temperature: step down
+    # from 38 until "-12°" and the like fit beside it
+    room = W - 3 - max(width(today["hilo"]), width(today["rain"] or "") + 13) - 6 - 53
+    size = BIG_SIZE
+    while size > 20 and big_width(now["temp"], size, unit) > room:
+        size -= 2
+    # a smaller size keeps the baseline, so it still lines up with the rain
+    base = BIG_Y + BIG_SIZE
+    big(now["temp"], 53, base - size, size, TEXT, unit)
+    # today's high / low and the rain chance span the big digits at full
+    # size: the high / low's cap top on the digits' top, the rain's baseline
+    # on their baseline (fixed, so a shrunken "-40°F" cannot squeeze them)
     col = W - 3
-    y = 17
-    text(today["hi"], col, y, TEXT, "right")
-    text(today["lo"], col, y + h + 2, MUTED, "right")
+    top = BIG_Y + BIG_SIZE * 3 // 8
+    text(today["hilo"], col, top - cap_offset(), TEXT, "right")
     if today["rain"]:
-        ry = y + 2 * (h + 2)
+        ry = base - baseline_offset()
         text(today["rain"], col, ry, TONES["rain"], "right")
-        icon("o", col - width(today["rain"]) - 11, ry + 1, 9, TONES["rain"])
-    left = 48
-    label_room = W - 3 - left - max(width(today["hi"]), width(today["lo"])) - 4
-    text(fit(now["label"], max(label_room, int(temp_w))), left, 48, MUTED)
+        icon("o", col - width(today["rain"]) - 13, base - 10, 10, TONES["rain"])
+    # the weather in words under the big temperature
+    text(fit(now["label"], W - 3 - 54), 54, STRIP_Y - line_height() - 2, TEXT)
+    # the data source, credited on every forecast screen (CC BY 4.0), small,
+    # at the top right of the hero above the high / low
+    with small_font("tiny"):
+        text(SOURCE, col, 19, MUTED, "right")
 
 
 def _strip(slots, can_left, can_right):
-    h = line_height()
-    y, cell_w, gap = 64, 34, 4
-    cell_h = H - y - 2
-    total = len(slots) * cell_w + (len(slots) - 1) * gap
+    with small_font():
+        _strip_cells(slots)
+    y, cell_h = STRIP_Y, H - STRIP_Y - 2
+    total = len(slots) * CELL_W + (len(slots) - 1) * CELL_GAP
     x0 = (W - total) // 2
-    for i, slot in enumerate(slots):
-        x = x0 + i * (cell_w + gap)
-        box(x, y, cell_w, cell_h, CELL_NOW if slot["now"] else CELL)
-        cx = x + cell_w // 2
-        when = slot["when"]
-        if width(when) > cell_w - 2:
-            when = when.split(":")[0]
-        text(when, cx, y + 3, MUTED, "center")
-        icon(slot["icon"], cx - 9, y + h + 6, 18, tone(slot["tone"], slot["day"]))
-        temp = slot["temp"]
-        if "/" in temp and width(temp) > cell_w - 2:
-            temp = temp.split("/")[0] + "°"     # "-5/-12" is too wide: the high only
-        text(temp, cx, y + cell_h - h - 3, TEXT, "center")
     mid = y + cell_h // 2
     if can_left:
         _chevron(x0 - 3, mid, -1)
@@ -257,11 +351,37 @@ def _strip(slots, can_left, can_right):
         _chevron(x0 + total + 3, mid, 1)
 
 
+def _strip_cells(slots):
+    h = line_height()
+    y, cell_w, gap = STRIP_Y, CELL_W, CELL_GAP
+    cell_h = H - y - 2
+    total = len(slots) * cell_w + (len(slots) - 1) * gap
+    x0 = (W - total) // 2
+    icon_size, pad = CELL_ICON, CELL_PAD
+    # time at the top, temperature at the bottom, the icon centred between
+    icon_y = y + (cell_h - icon_size) // 2 - 1
+    for i, slot in enumerate(slots):
+        x = x0 + i * (cell_w + gap)
+        box(x, y, cell_w, cell_h, CELL_NOW if slot["now"] else CELL)
+        cx = x + cell_w // 2
+        when = slot["when"]
+        if width(when) > cell_w - 2:
+            when = when.split(":")[0]
+        text(when, cx, y + pad, MUTED, "center")
+        icon(slot["icon"], cx - icon_size // 2, icon_y, icon_size, tone(slot["tone"], slot["day"]))
+        temp = slot["temp"]
+        if "/" in temp and width(temp) > cell_w - 2:
+            temp = temp.replace("°", "")        # "21°/12°" is too wide: "21/12"
+        if "/" in temp and width(temp) > cell_w - 2:
+            temp = temp.split("/")[0] + "°"     # "-5/-12" still is: the high only
+        text(temp, cx, y + cell_h - pad - h, TEXT, "center")
+
+
 def _chevron(x, y, direction):
     # crisp 3-step arrow made of single pixels
     screen.brush = MUTED
     for i in range(3):
-        px = x - direction * i
+        px = x + direction * i
         screen.draw(shapes.rectangle(px, y - 2 + i, 1, 1))
         screen.draw(shapes.rectangle(px, y + 2 - i, 1, 1))
 

@@ -37,8 +37,11 @@ APP_DIR = os.getcwd()   # main.py changes into the app's folder before importing
 screen.antialias = Image.X4
 ui.init(
     picovector.Font.load(APP_DIR + "/weather-icons.af"),
-    picovector.Font.load("/system/assets/fonts/MonaSans-Medium.af"),
-    "nope",
+    # the big temperature: digits re-flattened from Mona Sans (tools/build_fonts.py),
+    # rounder than the badge's MonaSans-Medium.af
+    picovector.Font.load(APP_DIR + "/digits.af"),
+    # all other text: Mona Sans Bold, which stays solid at small sizes
+    picovector.Font.load(APP_DIR + "/sans-bold.af"),
 )
 
 REFRESH_EVERY_MS = 30 * 60 * 1000
@@ -74,7 +77,7 @@ if not isinstance(cache.get("last"), str):
     cache["last"] = None
 
 cfg = {"sleep_from": mode.DEFAULT_FROM, "sleep_to": mode.DEFAULT_TO, "theme": mode.AUTO,
-       "location": True, "step": "hour"}
+       "location": True, "step": "hour", "cycle": 10, "unit": "C"}
 State.load("weather_cfg", cfg)
 if cfg.get("theme") not in mode.THEMES:
     cfg["theme"] = mode.AUTO
@@ -85,6 +88,10 @@ if not isinstance(cfg.get("location"), bool):
     cfg["location"] = True
 if cfg.get("step") not in ("hour", "day"):
     cfg["step"] = "hour"
+if cfg.get("cycle") not in settings.CYCLE_SECONDS:
+    cfg["cycle"] = 10
+if cfg.get("unit") not in ("C", "F"):
+    cfg["unit"] = "C"
 
 _saved_cities = {"list": None}
 State.load("weather_cities", _saved_cities)
@@ -113,6 +120,12 @@ error = None
 first = 0                # strip start, in hours (or days) ahead; kept when switching city
 menu = None              # a settings.Settings while the settings are open
 woken_until = 0          # ticks; brightened bedtime screen until then
+# Auto switch, as on the 2026 badge: hold UP or DOWN for AUTO_HOLD_MS to step
+# through the locations in that direction every cfg["cycle"] seconds; the next
+# press of UP or DOWN only stops it.
+AUTO_HOLD_MS = 1000
+auto_dir = 0             # 0 off, -1 (UP) or 1 (DOWN)
+next_cycle = 0           # ticks of the next automatic switch
 current_mode = None
 backlight = None
 _first_slot_press = False   # A went down on the first slot: tap toggles, hold refreshes
@@ -171,7 +184,13 @@ def finish_refresh(ticks):
 # ---- view model ------------------------------------------------------------------
 
 def _temp(value):
-    return "--" if value is None else "%d°" % round(value)
+    """Open-Meteo gives Celsius; shown in cfg["unit"]. The unit letter is only
+    beside the big temperature, so every other one is just "12°"."""
+    if value is None:
+        return "--"
+    if cfg["unit"] == "F":
+        value = value * 9 / 5 + 32
+    return "%d°" % round(value)
 
 
 def _hhmm(epoch, offset):
@@ -194,7 +213,12 @@ def build_view(ticks):
             "here": bool(loc and loc["here"]),
             "ticks": ticks,
             "busy": fetcher is not None,
-            "offline": fetcher is None and bool(error) and rec is not None}
+            "offline": fetcher is None and bool(error) and rec is not None,
+            "unit": cfg["unit"]}
+    if auto_dir:
+        # share of the wait to the next switch that has passed, for the header bar
+        wait = cfg["cycle"] * 1000
+        view["auto"] = max(0.0, min(1.0, 1 - (next_cycle - ticks) / wait))
     if rec is None:
         view["now"] = None
         if error and fetcher is None:
@@ -209,8 +233,7 @@ def build_view(ticks):
     view["now"] = _slot_view(forecast.current(rec, now), "Now")
     day = forecast.today(rec, now)
     view["today"] = {
-        "hi": "H " + _temp(day.get("hi")),
-        "lo": "L " + _temp(day.get("lo")),
+        "hilo": "%s/%s" % (_temp(day.get("hi")), _temp(day.get("lo"))),
         "rain": None if day.get("pp") is None else "%d%%" % day["pp"],
     }
     daily = cfg["step"] == "day"
@@ -223,9 +246,8 @@ def build_view(ticks):
             # today's cell is highlighted like "Now" in the hourly strip
             when = WEEKDAYS[clock.civil(slot["time"], rec["off"])[5]]
             item = _slot_view(slot, when)
-            # "12/3": high / low, without degree signs to fit the cell
-            hi, lo = slot["hi"], slot["lo"]
-            item["temp"] = "%s/%s" % ("--" if hi is None else round(hi), "--" if lo is None else round(lo))
+            # "12°/3°": high / low, as above the strip (ui drops the low if too wide)
+            item["temp"] = "%s/%s" % (_temp(slot["hi"]), _temp(slot["lo"]))
             item["now"] = ahead == 0
             strip.append(item)
     else:
@@ -245,12 +267,23 @@ def build_view(ticks):
 MODE_NAMES = {mode.LIGHT: "Light", mode.DARK: "Dark", mode.SLEEP: "Bedtime"}
 
 
+def home_record():
+    """The forecast whose time zone and sun set light / dark / bedtime: where
+    the badge is (Here), not whichever city is on screen. With Location off,
+    the first city stands in for home; failing that, any forecast at all."""
+    recs = cache["recs"]
+    if cfg["location"] and places.HERE in recs:
+        return recs[places.HERE]
+    for loc in cities:
+        if loc["key"] in recs:
+            return recs[loc["key"]]
+    return next(iter(recs.values()), None)
+
+
 def apply_mode(ticks):
     """Pick light / dark / bedtime, then set the palette and backlight if they changed."""
     global current_mode, backlight
-    _, rec, _, _ = current_record()
-    if rec is None:   # any forecast will do for the time zone and the sun
-        rec = next(iter(cache["recs"].values()), None)
+    rec = home_record()
     now = clock.now(ticks)
     if rec is None:
         name = mode.pick(None, 0, None, cfg["sleep_from"], cfg["sleep_to"], cfg["theme"])
@@ -282,7 +315,7 @@ def switch_location(step):
 
 
 def main_input(ticks):
-    global first, next_refresh, menu, _first_slot_press
+    global first, next_refresh, menu, _first_slot_press, auto_dir, next_cycle
     _, rec, _, _ = current_record()
     if buttons.tapped(io.BUTTON_A):
         _first_slot_press = first == 0
@@ -304,10 +337,16 @@ def main_input(ticks):
             _first_slot_press = False
             cfg["step"] = "day" if cfg["step"] == "hour" else "hour"
             first = 0
-    if buttons.tapped(io.BUTTON_UP):
-        switch_location(-1)
-    if buttons.tapped(io.BUTTON_DOWN):
-        switch_location(1)
+    for button, step in ((io.BUTTON_UP, -1), (io.BUTTON_DOWN, 1)):
+        if buttons.tapped(button):
+            if auto_dir:
+                auto_dir = 0                    # this press only stops auto switch
+                buttons.swallow((button,))
+            else:
+                switch_location(step)
+        elif buttons.long_press(button, ticks, AUTO_HOLD_MS) and len(locations()) > 1:
+            auto_dir = step
+            next_cycle = ticks + cfg["cycle"] * 1000
     if buttons.tapped(io.BUTTON_C):
         menu = settings.Settings(cfg, cities)
         buttons.swallow((io.BUTTON_C,))     # keep holding C from changing a setting
@@ -338,7 +377,7 @@ def init():
 
 
 def update():
-    global shown_state, woken_until
+    global shown_state, woken_until, next_cycle
     ticks = io.ticks
 
     buttons.track(ticks)
@@ -347,6 +386,12 @@ def update():
             # At bedtime the first press only lights the screen up.
             buttons.swallow(io.pressed)
         woken_until = ticks + WAKE_MS
+    if auto_dir:
+        if menu is not None:
+            next_cycle = ticks + cfg["cycle"] * 1000     # wait afresh once settings close
+        elif ticks >= next_cycle:
+            switch_location(auto_dir)
+            next_cycle = ticks + cfg["cycle"] * 1000
     if buttons.any_activity():
         if io.held:
             woken_until = max(woken_until, ticks + WAKE_MS)

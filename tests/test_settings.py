@@ -22,7 +22,8 @@ import settings  # noqa: E402
 
 class Menu:
     def __init__(self, cities=None, location=True):
-        self.cfg = {"sleep_from": 1380, "sleep_to": 420, "theme": mode.AUTO, "location": location}
+        self.cfg = {"sleep_from": 1380, "sleep_to": 420, "theme": mode.AUTO, "location": location,
+                    "cycle": 10, "unit": "C"}
         self.cities = cities if cities is not None else [places.city("Tokyo", 35.69, 139.69)]
         self.menu = settings.Settings(self.cfg, self.cities)
         self.ticks = 0
@@ -89,6 +90,27 @@ class SettingsTest(unittest.TestCase):
         m.tap("A")
         m.tap("A")
         self.assertEqual(m.cfg["theme"], mode.DARK)
+
+    def test_units_toggle(self):
+        m = Menu()
+        for _ in range(4):
+            m.tap("DOWN")      # Theme, from, until, Location -> Units
+        self.assertEqual(m.row(), ("Settings", ("Units", "°C")))
+        m.tap("B")
+        self.assertEqual(m.cfg["unit"], "F")
+        m.tap("A")
+        self.assertEqual(m.cfg["unit"], "C")
+
+    def test_auto_switch_interval_cycles_both_ways(self):
+        m = Menu()
+        for _ in range(5):
+            m.tap("DOWN")      # ... Units -> Auto switch
+        self.assertEqual(m.row(), ("Settings", ("Auto switch", "10s")))
+        m.tap("B")
+        self.assertEqual(m.cfg["cycle"], 20)
+        m.tap("A")
+        m.tap("A")
+        self.assertEqual(m.cfg["cycle"], 60)
 
     def test_c_closes(self):
         m = Menu()

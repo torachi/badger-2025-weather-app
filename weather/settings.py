@@ -20,6 +20,7 @@ import places
 from badgeware import io
 
 SETTING_REPEAT_MS = 250   # an hour per repeat: slow enough to stop on the right time
+CYCLE_SECONDS = (10, 20, 30, 60)   # "Auto switch": seconds per location (hold UP / DOWN to start)
 
 THEME_NAMES = {mode.AUTO: "Auto", mode.LIGHT: "Light", mode.DARK: "Dark"}
 
@@ -45,6 +46,8 @@ class Settings:
                 ("Bedtime from", mode.hhmm(cfg["sleep_from"]), "sleep_from"),
                 ("Bedtime until", mode.hhmm(cfg["sleep_to"]), "sleep_to"),
                 ("Location", "On" if cfg["location"] else "Off", "location"),
+                ("Units", "°" + cfg["unit"], "unit"),
+                ("Auto switch", "%ds" % cfg["cycle"], "cycle"),
                 ("Cities", "%d >" % len(self.cities), "open_cities"),
             ]
         if name == "cities":
@@ -117,6 +120,14 @@ class Settings:
                 if not (cfg["location"] and not self.cities):
                     cfg["location"] = not cfg["location"]
                     self.location_changed = True
+        elif action == "unit":
+            if buttons.tapped(io.BUTTON_A) or buttons.tapped(io.BUTTON_B):
+                cfg["unit"] = "F" if cfg["unit"] == "C" else "C"
+        elif action == "cycle":
+            step = (1 if buttons.tapped(io.BUTTON_B) else 0) - (1 if buttons.tapped(io.BUTTON_A) else 0)
+            if step:
+                i = CYCLE_SECONDS.index(cfg["cycle"]) if cfg["cycle"] in CYCLE_SECONDS else 0
+                cfg["cycle"] = CYCLE_SECONDS[(i + step) % len(CYCLE_SECONDS)]
         elif action == "open_cities":
             if buttons.tapped(io.BUTTON_B):
                 self._push("cities")

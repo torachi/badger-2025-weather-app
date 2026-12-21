@@ -11,15 +11,18 @@ redesigned for the 2025 badge's smaller screen and memory.
 
 ## Features
 
-- **Today at a glance.** Current conditions, today's high and low and chance of
-  rain, and a strip of the next 4 hours (scroll through 24) or days (7).
+- **Today at a glance.** Current conditions in words, today's high and low and
+  chance of rain, and a strip of the next 4 hours (scroll through 24) or days (7).
 - **Here + up to 4 cities.** "Here" comes from your public IP address
   ([freeipapi.com](https://freeipapi.com/)) and can be switched off. Cities are
   added on the badge from a built-in list of about 100.
+- **Auto switch.** Hold UP or DOWN to step through the locations by themselves.
+- **°C or °F.**
 - **Light by day, dark by night, dim at bedtime.** The theme follows sunrise
-  and sunset (or stays light or dark), and each mode sets its own backlight.
-- **Readable on 160x120.** Small text is a pixel font at whole pixels; only the
-  big temperature and the icons are vector.
+  and sunset where you are (or stays light or dark), and each mode sets its
+  own backlight.
+- **Readable on 160x120.** Text is Mona Sans Bold, whose strokes stay solid at
+  small sizes; the big temperature has rounder digits built from Mona Sans.
 - **Works offline.** The last forecast and your settings live in `/state`.
 - **One small request.** All locations come from one
   [Open-Meteo](https://open-meteo.com/) request, about 2 KB a location.
@@ -63,7 +66,7 @@ Select).
 | A | One hour (or day) back; hold to scroll. On the first slot: tap to switch hourly / daily, hold 1 s to refresh | Back; on a value row, the previous value |
 | B | One hour (or day) ahead; hold to scroll | Open or choose; on a value row, the next value |
 | C | Open the settings | Done: save and close, from any screen |
-| UP / DOWN | Switch location | Choose a row (hold to scroll) |
+| UP / DOWN | Switch location. Hold 1 s: auto switch in that direction (AUTO in the header, a bar counts to the next switch); press again to stop | Choose a row (hold to scroll) |
 | HOME | Back to the badge menu | |
 
 The settings screens label A, B and C right above the buttons.
@@ -75,6 +78,8 @@ The settings screens label A, B and C right above the buttons.
 | Theme | Auto (light from sunrise to sunset), Light, Dark |
 | Bedtime from / until | The dim bedtime period; a tap moves 15 minutes, holding moves an hour at a time (default 23:00 to 07:00) |
 | Location | On / Off: the IP-based "Here". Off deletes the stored estimate |
+| Units | °C / °F. Only the big temperature shows the letter |
+| Auto switch | Seconds per location while auto switch runs: 10 (default), 20, 30, 60 |
 | Cities | Add (by region), move up, move down, remove; up to 4 |
 
 There is always at least one location: the last city stays while Location is
@@ -89,6 +94,9 @@ Location fetch the forecast again when the settings close.
 | Dark | Night (Theme Auto), or always (Theme Dark) | 75 % |
 | Bedtime | Between the bedtime times, whatever the theme | 50 % |
 
+Sunrise, sunset and the bedtime times are those of where you are ("Here"), not
+of the city on screen; with Location off, the first city stands in.
+
 At bedtime the first button press only brightens the screen (to 75 % for 30
 seconds); it does nothing else.
 
@@ -96,11 +104,11 @@ seconds); it does nothing else.
 
 | | 2026 app | This app |
 | --- | --- | --- |
-| Screen | 320x240, vector text | 160x120, pixel-font text |
+| Screen | 320x240 | 160x120 |
 | Locations | Here + 7 cities | Here + 4 cities |
 | Strip | 7 slots, 48 hours or 7 days | 4 slots, 24 hours or 7 days |
-| Units, 12h clock | Settable | °C, 24h only |
-| Auto cycle of cities, screenshot | Yes | No |
+| Units | °C / °F | °C / °F |
+| 12h clock, screenshot | Yes | No (24h) |
 | Light theme, bedtime mode | No | Yes |
 | Settings | Select opens, Left goes back | C opens and always closes; B opens submenus, A goes back |
 
@@ -122,8 +130,10 @@ Things learned on the 2025 badge:
 - Apps draw at 160x120, doubled to the 320x240 screen. The badge has no PSRAM
   (its pin is button B), so about 200 KB of RAM is free and a 320x240 frame
   buffer does not fit.
-- Small vector text is blurry at this size; the `nope` pixel font with
-  anti-aliasing X4 (about 35 ms a frame) looked sharpest.
+- Small text in the badge's MonaSans Medium is blurry at this size; pixel
+  fonts are sharp but thin. Mona Sans Bold with anti-aliasing X4 (about 35 ms
+  a frame) read best. The built-in MonaSans flattens the round bottoms of the
+  digits, so the big temperature uses its own digits.
 - The screen turns off at a backlight of 42 % or less.
 - The clock reads 2000-01-01 until it is set, so the app uses NTP, or the
   forecast's own timestamp when NTP fails.
@@ -156,6 +166,8 @@ checks, no crash on bad data).
 python3 -m unittest discover -s tests -v       # logic and settings tests, standard library only
 python3 -m pip install -r requirements-dev.txt  # Python 3.10+, only to rebuild the icon font
 python3 tools/build_weather_icons.py
+python3 tools/build_fonts.py MonaSans-Medium.ttf weather/digits.af       # from github/mona-sans
+python3 tools/build_fonts.py MonaSans-Bold.ttf weather/sans-bold.af --ascii
 ```
 
 The tests drive the settings menus with simulated button presses, so they run
@@ -168,7 +180,7 @@ run them from there.
 - **Code**: [MIT](LICENSE), © 2026 torachi.
 - **Weather data**: [Weather data by Open-Meteo.com](https://open-meteo.com/),
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The app rounds the
-  values. The badge credits Open-Meteo.com while loading and on errors.
+  values. The badge credits Open-Meteo.com on every forecast screen.
   Open-Meteo's free API is for [non-commercial use](https://open-meteo.com/en/terms)
   only.
 - **IP location**: [freeipapi.com](https://freeipapi.com/) (free plan).
@@ -179,8 +191,12 @@ run them from there.
   not endorse this project.
 - **Test fixtures** contain Open-Meteo data (CC BY 4.0); see
   [`tests/fixtures/README.md`](tests/fixtures/README.md).
-- **Fonts** (`nope`, Mona Sans) and the badge runtime come with the badge
-  firmware and are not included here.
+- **Fonts**: `weather/digits.af` and `weather/sans-bold.af` are converted
+  from [Mona Sans](https://github.com/github/mona-sans) by GitHub,
+  [SIL Open Font License 1.1](https://openfontlicense.org/); as modified
+  versions they are not named Mona Sans. See
+  [`weather/FONT_LICENSE.txt`](weather/FONT_LICENSE.txt). The badge runtime
+  comes with the badge firmware and is not included here.
 - Built for the badge from [badger/home](https://github.com/badger/home) (MIT)
   and Pimoroni's [Tufty 2350](https://shop.pimoroni.com/products/tufty-2350);
   no code from either is included.
