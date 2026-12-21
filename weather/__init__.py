@@ -123,10 +123,10 @@ menu = None              # a settings.Settings while the settings are open
 woken_until = 0          # ticks; brightened bedtime screen until then
 # Auto switch, as on the 2026 badge: hold UP or DOWN for AUTO_HOLD_MS to step
 # through the locations in that direction every cfg["cycle"] seconds; the next
-# press of UP or DOWN only stops it.
+# press of UP or DOWN only stops it. It is on (DOWN) whenever the app starts.
 AUTO_HOLD_MS = 1000
-auto_dir = 0             # 0 off, -1 (UP) or 1 (DOWN)
-next_cycle = 0           # ticks of the next automatic switch
+auto_dir = 1             # 0 off, -1 (UP) or 1 (DOWN)
+next_cycle = None        # ticks of the next automatic switch (None: set on the first frame)
 current_mode = None
 backlight = None
 _first_slot_press = False   # A went down on the first slot: hold refreshes
@@ -216,8 +216,9 @@ def build_view(ticks):
             "ticks": ticks,
             "busy": fetcher is not None,
             "offline": fetcher is None and bool(error) and rec is not None,
-            "unit": cfg["unit"]}
-    if auto_dir:
+            "unit": cfg["unit"],
+            "night": current_mode == mode.SLEEP}
+    if auto_dir and next_cycle is not None and len(locations()) > 1:
         # share of the wait to the next switch that has passed, for the header bar
         wait = cfg["cycle"] * 1000
         view["auto"] = max(0.0, min(1.0, 1 - (next_cycle - ticks) / wait))
@@ -290,7 +291,8 @@ def apply_mode(ticks):
         name = mode.pick(now, rec["off"], rec.get("sun"), cfg["sleep_from"], cfg["sleep_to"], cfg["theme"])
     if name != current_mode:
         current_mode = name
-        ui.set_theme("light" if name == mode.LIGHT else "dark")
+        # bedtime: amber only
+        ui.set_theme({mode.LIGHT: "light", mode.SLEEP: "night"}.get(name, "dark"))
     level = mode.BRIGHTNESS[name]
     if name == mode.SLEEP and ticks < woken_until:
         level = mode.BRIGHTNESS[mode.DARK]
@@ -393,8 +395,8 @@ def update():
             buttons.swallow(io.pressed)
         woken_until = ticks + WAKE_MS
     if auto_dir:
-        if menu is not None:
-            next_cycle = ticks + cfg["cycle"] * 1000     # wait afresh once settings close
+        if menu is not None or next_cycle is None:
+            next_cycle = ticks + cfg["cycle"] * 1000     # wait afresh (start, settings closing)
         elif ticks >= next_cycle:
             switch_location(auto_dir)
             next_cycle = ticks + cfg["cycle"] * 1000
