@@ -41,7 +41,7 @@ class ForecastTest(unittest.TestCase):
         self.assertIn("latitude=35.68&longitude=139.77", url)
         two = forecast.build_url([(35.68, 139.69), (34.69, 135.5)])
         self.assertIn("latitude=35.68,34.69&longitude=139.69,135.5", two)
-        self.assertIn("forecast_hours=24&forecast_days=1", url)
+        self.assertIn("forecast_hours=24&forecast_days=7", url)
 
     def test_parse_many(self):
         self.assertEqual(len(forecast.parse_many(OM, 1)), 1)
@@ -53,7 +53,8 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(self.rec["off"], 32400)
         self.assertEqual(len(self.rec["h"]["time"]), 24)
         self.assertTrue(forecast.valid(self.rec))
-        self.assertEqual(set(self.rec["day"]), {"time", "hi", "lo", "pp"})
+        self.assertEqual(len(self.rec["days"]["time"]), 7)
+        self.assertEqual(set(forecast.today(self.rec, self.now)), {"time", "c", "hi", "lo", "pp", "d"})
 
     def test_survives_json_round_trip(self):
         # The record is cached in /state as JSON.
@@ -89,6 +90,32 @@ class ForecastTest(unittest.TestCase):
         rec = forecast.parse(data)
         self.assertIsNone(rec["h"]["t"][0])
         self.assertIsNone(rec["h"]["c"][1])
+
+
+class DailyTest(unittest.TestCase):
+    def setUp(self):
+        self.rec = forecast.parse(OM)
+        self.now = OM["current"]["time"]
+
+    def test_today_is_first_day(self):
+        self.assertEqual(forecast.day_index(self.rec, self.now), 0)
+        self.assertEqual(forecast.today(self.rec, self.now)["hi"], round(OM["daily"]["temperature_2m_max"][0], 1))
+
+    def test_cached_record_moves_to_later_days(self):
+        self.assertEqual(forecast.day_index(self.rec, self.now + 2 * 86400), 2)
+        self.assertEqual(forecast.day_index(self.rec, self.now + 30 * 86400), 6)   # clamped
+
+    def test_day_strip_scrolls(self):
+        strip = forecast.day_strip(self.rec, self.now, 0, 4)
+        self.assertEqual([a for a, _ in strip], [0, 1, 2, 3])
+        last = forecast.max_first_day(self.rec, self.now, 4)
+        self.assertEqual(last, 3)
+        self.assertEqual(len(forecast.day_strip(self.rec, self.now, last, 4)), 4)
+
+    def test_old_cache_without_days_is_invalid(self):
+        old = json.loads(json.dumps(self.rec))
+        del old["days"]
+        self.assertFalse(forecast.valid(old))
 
 
 class SunTest(unittest.TestCase):

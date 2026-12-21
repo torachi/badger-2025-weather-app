@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / "weather"))
 
 # A stand-in for the badge's badgeware.io: tests set pressed / held per frame.
 io = types.SimpleNamespace(BUTTON_A="A", BUTTON_B="B", BUTTON_C="C",
-                           BUTTON_UP="UP", BUTTON_DOWN="DOWN", pressed=(), held=())
+                           BUTTON_UP="UP", BUTTON_DOWN="DOWN", pressed=(), held=(), released=())
 sys.modules.setdefault("badgeware", types.SimpleNamespace(io=io))
 io = sys.modules["badgeware"].io
 
@@ -30,7 +30,9 @@ class Menu:
 
     def frame(self, pressed=(), held=()):
         self.ticks += 20
+        was_down = set(io.held)
         io.pressed, io.held = tuple(pressed), tuple(held) + tuple(pressed)
+        io.released = tuple(b for b in was_down if b not in io.held)
         buttons.track(self.ticks)
         self.result = self.menu.input(self.ticks)
 
@@ -47,6 +49,18 @@ class Menu:
     def row(self):
         view = self.menu.view("")
         return view["title"], view["rows"][view["selected"]]
+
+
+class ButtonsTest(unittest.TestCase):
+    def test_release_of_a_swallowed_press_is_ignored(self):
+        m = Menu()
+        m.frame(("A",))
+        buttons.swallow(("A",))
+        m.frame()
+        self.assertFalse(buttons.released("A"))
+        m.frame(("A",))
+        m.frame()
+        self.assertTrue(buttons.released("A"))
 
 
 class SettingsTest(unittest.TestCase):

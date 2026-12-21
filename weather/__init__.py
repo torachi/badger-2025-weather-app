@@ -4,8 +4,8 @@
 #
 # Buttons follow the 2026 app, position for position (A, B, C = Left, Right,
 # Select):
-#   A / B     move through the hours (hold to scroll); hold A for 1 s on the
-#             first hour to refresh
+#   A / B     move through the hours or days (hold to scroll); on the first
+#             slot, tap A to switch hourly / daily, hold it 1 s to refresh
 #   UP / DOWN switch location
 #   C         open the settings (theme, bedtime, location, cities)
 #   HOME      back to the menu
@@ -17,6 +17,8 @@ import os
 
 from badgeware import io, Image, State, screen, display
 import picovector
+
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 import buttons
 import clock
@@ -72,7 +74,7 @@ if not isinstance(cache.get("last"), str):
     cache["last"] = None
 
 cfg = {"sleep_from": mode.DEFAULT_FROM, "sleep_to": mode.DEFAULT_TO, "theme": mode.AUTO,
-       "location": True}
+       "location": True, "step": "hour"}
 State.load("weather_cfg", cfg)
 if cfg.get("theme") not in mode.THEMES:
     cfg["theme"] = mode.AUTO
@@ -81,6 +83,8 @@ for _key, _default in (("sleep_from", mode.DEFAULT_FROM), ("sleep_to", mode.DEFA
         cfg[_key] = _default
 if not isinstance(cfg.get("location"), bool):
     cfg["location"] = True
+if cfg.get("step") not in ("hour", "day"):
+    cfg["step"] = "hour"
 
 _saved_cities = {"list": None}
 State.load("weather_cities", _saved_cities)
@@ -106,12 +110,12 @@ next_refresh = 0         # ticks; 0 = refresh as soon as the app starts
 last_geo = None          # ticks of the last location lookup
 fresh = False            # True once a refresh succeeded in this session
 error = None
-first = 0                # strip start, in hours after now (kept when switching city)
+first = 0                # strip start, in hours (or days) ahead; kept when switching city
 menu = None              # a settings.Settings while the settings are open
 woken_until = 0          # ticks; brightened bedtime screen until then
 current_mode = None
 backlight = None
-_refresh_hold = False    # True if A went down on the first hour
+_first_slot_press = False   # A went down on the first slot: tap toggles, hold refreshes
 
 
 def locations():
@@ -180,7 +184,7 @@ def _hhmm(epoch, offset):
 def _slot_view(slot, when):
     char, label, key = wmo.lookup(slot["c"], slot["d"] != 0)
     return {"icon": char, "label": label, "tone": key, "day": slot["d"] != 0,
-            "temp": _temp(slot["t"]), "when": when}
+            "temp": _temp(slot.get("t")), "when": when}
 
 
 def build_view(ticks):
@@ -203,22 +207,36 @@ def build_view(ticks):
 
     view["clock"] = _hhmm(now, rec["off"])
     view["now"] = _slot_view(forecast.current(rec, now), "Now")
-    day = rec["day"]
+    day = forecast.today(rec, now)
     view["today"] = {
         "hi": "H " + _temp(day.get("hi")),
         "lo": "L " + _temp(day.get("lo")),
         "rain": None if day.get("pp") is None else "%d%%" % day["pp"],
     }
-    shown = min(first, forecast.max_first(rec, now, STRIP_SLOTS))
+    daily = cfg["step"] == "day"
+    limit = strip_limit(rec, now)
+    shown = min(first, limit)
     strip = []
-    for ahead, slot in forecast.strip(rec, now, shown, STRIP_SLOTS):
-        when = "Now" if ahead == 0 else "%02d:00" % clock.civil(slot["time"], rec["off"])[3]
-        item = _slot_view(slot, when)
-        item["now"] = ahead == 0
-        strip.append(item)
+    if daily:
+        for ahead, slot in forecast.day_strip(rec, now, shown, STRIP_SLOTS):
+            # weekday names for every day ("Today" does not fit the cell);
+            # today's cell is highlighted like "Now" in the hourly strip
+            when = WEEKDAYS[clock.civil(slot["time"], rec["off"])[5]]
+            item = _slot_view(slot, when)
+            # "12/3": high / low, without degree signs to fit the cell
+            hi, lo = slot["hi"], slot["lo"]
+            item["temp"] = "%s/%s" % ("--" if hi is None else round(hi), "--" if lo is None else round(lo))
+            item["now"] = ahead == 0
+            strip.append(item)
+    else:
+        for ahead, slot in forecast.strip(rec, now, shown, STRIP_SLOTS):
+            when = "Now" if ahead == 0 else "%02d:00" % clock.civil(slot["time"], rec["off"])[3]
+            item = _slot_view(slot, when)
+            item["now"] = ahead == 0
+            strip.append(item)
     view["strip"] = strip
     view["can_left"] = shown > 0
-    view["can_right"] = shown < forecast.max_first(rec, now, STRIP_SLOTS)
+    view["can_right"] = shown < limit
     return view
 
 
@@ -251,6 +269,12 @@ def apply_mode(ticks):
 
 # ---- input ------------------------------------------------------------------------
 
+def strip_limit(rec, now):
+    if cfg["step"] == "day":
+        return forecast.max_first_day(rec, now, STRIP_SLOTS)
+    return forecast.max_first(rec, now, STRIP_SLOTS)
+
+
 def switch_location(step):
     locs = locations()
     if len(locs) > 1:
@@ -258,22 +282,28 @@ def switch_location(step):
 
 
 def main_input(ticks):
-    global first, next_refresh, menu, _refresh_hold
+    global first, next_refresh, menu, _first_slot_press
     _, rec, _, _ = current_record()
     if buttons.tapped(io.BUTTON_A):
-        _refresh_hold = first == 0
+        _first_slot_press = first == 0
     if rec is not None:
-        limit = forecast.max_first(rec, clock.now(ticks), STRIP_SLOTS)
+        limit = strip_limit(rec, clock.now(ticks))
         first = min(first, limit)
         if first > 0 and buttons.repeating(io.BUTTON_A, ticks):
             first -= 1
         if buttons.repeating(io.BUTTON_B, ticks):
             first = min(limit, first + 1)
-    # Like the 2026 app: hold Left (A) for 1 s on the first hour to refresh.
-    if _refresh_hold and buttons.long_press(io.BUTTON_A, ticks, HOLD_REFRESH_MS):
-        _refresh_hold = False
-        if fetcher is None:
-            next_refresh = ticks
+    # Like the 2026 app, on the first slot: hold A for 1 s to refresh, or tap
+    # it (let go sooner) to switch between hourly and daily.
+    if _first_slot_press:
+        if buttons.long_press(io.BUTTON_A, ticks, HOLD_REFRESH_MS):
+            _first_slot_press = False
+            if fetcher is None:
+                next_refresh = ticks
+        elif buttons.released(io.BUTTON_A):
+            _first_slot_press = False
+            cfg["step"] = "day" if cfg["step"] == "hour" else "hour"
+            first = 0
     if buttons.tapped(io.BUTTON_UP):
         switch_location(-1)
     if buttons.tapped(io.BUTTON_DOWN):
@@ -345,5 +375,6 @@ def update():
 
 
 def on_exit():
-    # HOME resets the badge: keep the chosen location for next time.
+    # HOME resets the badge: keep the chosen location and hourly / daily.
     _save("weather", cache)
+    _save("weather_cfg", cfg)

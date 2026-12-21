@@ -12,10 +12,11 @@
 BASE = "https://api.open-meteo.com/v1/forecast"
 SOURCE = "Open-Meteo.com"
 HOURS = 24          # hourly slots fetched (the strip scrolls through them)
+DAYS = 7            # daily slots fetched (the strip's daily view)
 
 CURRENT = ("temperature_2m", "weather_code", "is_day")
 HOURLY = ("temperature_2m", "weather_code", "is_day", "precipitation_probability")
-DAILY = ("temperature_2m_max", "temperature_2m_min", "precipitation_probability_max")
+DAILY = ("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_probability_max")
 # Sunrise and sunset (Unix seconds) pick the light or dark theme.
 SUN = ("sunrise", "sunset")
 
@@ -41,7 +42,7 @@ def build_url(points):
             "&current=" + ",".join(CURRENT) +
             "&hourly=" + ",".join(HOURLY) +
             "&daily=" + ",".join(DAILY + SUN) +
-            "&forecast_hours=%d&forecast_days=1" % HOURS +
+            "&forecast_hours=%d&forecast_days=%d" % (HOURS, DAYS) +
             "&timezone=auto&timeformat=unixtime")
 
 
@@ -117,12 +118,10 @@ def parse(payload):
     offset = payload.get("utc_offset_seconds")
     if isinstance(offset, bool) or not isinstance(offset, int) or not -50400 <= offset <= 50400:
         raise ValueError("bad utc offset")
-    hourly = _series(payload.get("hourly"), HOURLY, HOURS)
-    daily = _series(payload.get("daily"), DAILY, 1)
     record = {
         "off": offset,
-        "h": hourly,
-        "day": {key: daily[key][0] for key in ("time", "hi", "lo", "pp")},
+        "h": _series(payload.get("hourly"), HOURLY, HOURS),
+        "days": _series(payload.get("daily"), DAILY, DAYS),
         "sun": _sun(payload.get("daily")),
         "now": None,
     }
@@ -141,8 +140,11 @@ def valid(record):
     try:
         h = record["h"]
         n = len(h["time"])
+        days = record["days"]
+        m = len(days["time"])
         return (n > 0 and all(len(h[k]) == n for k in ("t", "c", "d", "pp"))
-                and isinstance(record["off"], int) and isinstance(record["day"], dict))
+                and m > 0 and all(len(days[k]) == m for k in ("c", "hi", "lo", "pp"))
+                and isinstance(record["off"], int))
     except (KeyError, TypeError):
         return False
 
@@ -190,3 +192,40 @@ def strip(record, now, first, count):
 def max_first(record, now, count):
     """Largest strip start so the strip stays full."""
     return max(0, len(record["h"]["time"]) - hour_index(record, now) - count)
+
+
+# ---- daily -------------------------------------------------------------------------
+
+def day_index(record, now):
+    """Index of today's daily slot (clamped), 0 when time is unknown.
+
+    Daily times are local midnights as Unix seconds, so compare local dates."""
+    times = record["days"]["time"]
+    if now is None:
+        return 0
+    off = record["off"]
+    index = (now + off) // 86400 - (times[0] + off) // 86400
+    return max(0, min(len(times) - 1, index))
+
+
+def day_slot(record, index):
+    days = record["days"]
+    index = max(0, min(len(days["time"]) - 1, index))
+    return {"time": days["time"][index], "c": days["c"][index], "hi": days["hi"][index],
+            "lo": days["lo"][index], "pp": days["pp"][index], "d": 1}
+
+
+def today(record, now):
+    return day_slot(record, day_index(record, now))
+
+
+def day_strip(record, now, first, count):
+    """[(days ahead, slot), ...] for `count` days starting `first` days after today."""
+    base = day_index(record, now)
+    last = len(record["days"]["time"]) - 1
+    return [(i - base, day_slot(record, i))
+            for i in range(base + first, min(base + first + count, last + 1))]
+
+
+def max_first_day(record, now, count):
+    return max(0, len(record["days"]["time"]) - day_index(record, now) - count)

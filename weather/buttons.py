@@ -11,6 +11,7 @@ _down_at = {}       # button -> ticks when it went down
 _next_repeat = {}   # button -> ticks of its next auto-repeat
 _swallowed = set()  # ignored until released
 _fired = set()      # long press already acted, until released
+_released_ignored = set()   # swallowed buttons that came up this frame
 
 
 def track(ticks):
@@ -18,8 +19,11 @@ def track(ticks):
     for button in io.pressed:
         _down_at[button] = ticks
         _next_repeat[button] = ticks + REPEAT_DELAY_MS
+    _released_ignored.clear()
     for button in list(_down_at):
         if button not in io.held and button not in io.pressed:
+            if button in _swallowed:
+                _released_ignored.add(button)   # its release is ignored too
             del _down_at[button]
             _next_repeat.pop(button, None)
             _swallowed.discard(button)
@@ -27,7 +31,7 @@ def track(ticks):
 
 
 def any_activity():
-    return bool(io.pressed) or bool(io.held)
+    return bool(io.pressed) or bool(io.held) or bool(io.released)
 
 
 def swallow(buttons):
@@ -40,6 +44,12 @@ def swallow(buttons):
 
 def tapped(button):
     return button in io.pressed and button not in _swallowed
+
+
+def released(button):
+    """True in the frame `button` comes up (unless it was being ignored)."""
+    return (button in io.released and button not in _swallowed
+            and button not in _released_ignored)
 
 
 def first_press(button):

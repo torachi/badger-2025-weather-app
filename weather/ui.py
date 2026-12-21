@@ -223,7 +223,10 @@ def _strip(slots, can_left, can_right):
             when = when.split(":")[0]
         text(when, cx, y + 3, MUTED, "center")
         icon(slot["icon"], cx - 9, y + h + 6, 18, tone(slot["tone"], slot["day"]))
-        text(slot["temp"], cx, y + cell_h - h - 3, TEXT, "center")
+        temp = slot["temp"]
+        if "/" in temp and width(temp) > cell_w - 2:
+            temp = temp.split("/")[0] + "°"     # "-5/-12" is too wide: the high only
+        text(temp, cx, y + cell_h - h - 3, TEXT, "center")
     mid = y + cell_h // 2
     if can_left:
         _chevron(x0 - 3, mid, -1)
@@ -274,9 +277,11 @@ def menu(view):
     keys(view["keys"], keys_y)
 
 
-# Centres of the A, B and C buttons under the screen, as the 2025 badge's own
-# Mona Pet app places its button labels (x = 4, 55, 106, 50 wide each).
-KEY_X = (29, 80, 131)
+# Centres of the A, B and C buttons under the screen. Started from where the
+# badge's own Mona Pet app puts its labels (29, 80, 131), then matched to the
+# buttons by eye on the badge: C 0.6 of a symbol (6 px in nope) to the left,
+# B half that.
+KEY_X = (29, 78, 127)
 
 
 def keys(labels, y):
