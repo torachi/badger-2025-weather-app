@@ -8,8 +8,10 @@ import clock
 
 LIGHT, DARK, SLEEP = "light", "dark", "sleep"
 
-# Backlight, 0..1. Light mode needs the most: a light screen in daylight.
-BRIGHTNESS = {LIGHT: 1.0, DARK: 0.6, SLEEP: 0.12}
+# Backlight, 0..1. On the 2025 badge the screen goes dark at 0.42 and below,
+# so the usable range is about 0.43..1.0. Bedtime 0.5 was judged comfortable
+# on the badge; dark sits between it and the full brightness of light mode.
+BRIGHTNESS = {LIGHT: 1.0, DARK: 0.75, SLEEP: 0.5}
 
 STEP_MIN = 30                 # bedtime times change in 30-minute steps
 DEFAULT_FROM = 23 * 60        # 23:00
