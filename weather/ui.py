@@ -296,7 +296,8 @@ def _header(view):
         box(tag_x, 2, tag_w, 12, ACCENT, 2)
         with small_font():
             text("AUTO", tag_x + 3, 4, BG)
-        if not view.get("night"):           # no moving bar at bedtime
+        # no moving bar at bedtime, nor when Settings > Auto bar is Off
+        if view.get("auto_bar", True) and not view.get("night"):
             screen.brush = ACCENT
             screen.draw(shapes.rectangle(0, 16, int(W * auto), 1))
 

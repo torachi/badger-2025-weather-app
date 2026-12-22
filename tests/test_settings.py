@@ -23,7 +23,7 @@ import settings  # noqa: E402
 class Menu:
     def __init__(self, cities=None, location=True):
         self.cfg = {"sleep_from": 1380, "sleep_to": 420, "theme": mode.AUTO, "location": location,
-                    "cycle": 10, "unit": "C"}
+                    "cycle": 10, "unit": "C", "bar": True}
         self.cities = cities if cities is not None else [places.city("Tokyo", 35.69, 139.69)]
         self.menu = settings.Settings(self.cfg, self.cities)
         self.ticks = 0
@@ -117,6 +117,15 @@ class SettingsTest(unittest.TestCase):
         m.tap("A")
         m.tap("A")
         self.assertEqual(m.cfg["cycle"], 60)
+
+    def test_auto_bar_toggles(self):
+        m = Menu()
+        self.go_to(m, "Auto bar")
+        self.assertEqual(m.row(), ("Settings", ("Auto bar", "On")))
+        m.tap("C")
+        self.assertFalse(m.cfg["bar"])
+        m.tap("A")
+        self.assertTrue(m.cfg["bar"])
 
     def test_hold_b_closes(self):
         m = Menu()
