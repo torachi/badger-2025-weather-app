@@ -248,9 +248,9 @@ def build_view(ticks):
     strip = []
     if daily:
         for ahead, slot in forecast.day_strip(rec, now, shown, STRIP_SLOTS):
-            # weekday names for every day ("Today" does not fit the cell);
-            # today's cell is highlighted like "Now" in the hourly strip
-            when = WEEKDAYS[clock.civil(slot["time"], rec["off"])[5]]
+            # "Today", then weekday names; today's cell is highlighted like
+            # "Now" in the hourly strip ("Today" is about 28 px of the 32)
+            when = "Today" if ahead == 0 else WEEKDAYS[clock.civil(slot["time"], rec["off"])[5]]
             item = _slot_view(slot, when)
             # "12°/3°": high / low, as above the strip (ui drops the low if too wide)
             item["temp"] = "%s/%s" % (_temp(slot["hi"]), _temp(slot["lo"]))
