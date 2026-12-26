@@ -53,8 +53,35 @@ def read_limited(stream, limit):
     return b"".join(parts)
 
 
+# TLS needs one block of over 16 KB. While the app runs its heap breaks into
+# pieces: with 110 KB free the largest was at times 15 KB, and requests failed
+# with OSError 12. So a block is set aside at the start, and freed only for the
+# length of a request.
+RESERVE_BYTES = 40 * 1024
+_reserve = None
+
+
+def reserve():
+    global _reserve
+    if _reserve is None:
+        gc.collect()
+        try:
+            _reserve = bytearray(RESERVE_BYTES)
+        except MemoryError:
+            print("[weather] no block to set aside for TLS")
+
+
 def get_json(url, limit):
+    global _reserve
+    _reserve = None
     gc.collect()
+    try:
+        return _fetch_json(url, limit)
+    finally:
+        reserve()
+
+
+def _fetch_json(url, limit):
     stream = urlopen(url)
     try:
         body = read_limited(stream, limit)

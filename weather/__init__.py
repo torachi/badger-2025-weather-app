@@ -2,12 +2,12 @@
 # hours where you are (estimated from your public IP address) and in up to four
 # cities.
 #
-# Buttons follow the 2026 app, position for position (A, B, C = Left, Right,
-# Select):
-#   A / B     move through the hours or days (hold to scroll); on the first
-#             slot, tap A to switch hourly / daily, hold it 1 s to refresh
-#   UP / DOWN switch location
-#   C         open the settings (theme, bedtime, location, cities)
+# Buttons, as in the badge's own apps (A left, B select, C right):
+#   A         back through the hours or days; hold 1 s: refresh
+#   B         tap: switch hourly / daily; hold 1 s: open the settings
+#   C         ahead through the hours or days; hold 1 s: auto scroll, until
+#             a tap of A or C
+#   UP / DOWN switch location; hold 1 s: auto switch
 #   HOME      back to the menu
 # The screen is light by day, dark by night and dim at bedtime.
 # Data by Open-Meteo.com (CC BY 4.0); location by freeipapi.com.
@@ -16,6 +16,7 @@ import gc
 import os
 
 from badgeware import io, Image, State, screen, display
+from machine import Timer
 import picovector
 
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -44,11 +45,13 @@ ui.init(
     picovector.Font.load(APP_DIR + "/sans-bold.af"),
 )
 
+net.reserve()       # while the heap is still in one piece
+
 REFRESH_EVERY_MS = 30 * 60 * 1000
 GEO_EVERY_MS = 6 * 60 * 60 * 1000
 RETRY_MS = (60_000, 120_000, 300_000)
 STRIP_SLOTS = 4
-HOLD_REFRESH_MS = 1000  # hold A this long on the first hour to refresh
+HOLD_REFRESH_MS = 1000  # hold A this long to refresh
 HOLD_SETTINGS_MS = 1000 # hold B this long to open the settings
 WAKE_MS = 30_000        # a button press brightens the bedtime screen this long
 
@@ -129,9 +132,20 @@ woken_until = 0          # ticks; brightened bedtime screen until then
 AUTO_HOLD_MS = 1000
 auto_dir = 1             # 0 off, -1 (UP) or 1 (DOWN)
 next_cycle = None        # ticks of the next automatic switch (None: set on the first frame)
+# Auto scroll: hold C for AUTO_HOLD_MS to glide the strip ahead as an endless
+# belt (Now / Today follows the last slot); letting go of A or C stops it
+# (a hold of A refreshes instead). With auto switch on too, the strip ends at its last slot instead, and
+# that (not cfg["cycle"]) brings the next location, from Now / Today again.
+SCROLL_MS_PER_PX = 40    # 25 px a second: a slot every 1.5 s
+SCROLL_PAUSE_MS = 1000   # Now / Today, and the last slot with auto switch, stand still this long
+SCROLL_MAX_STEP_MS = 120 # a frame that blocked (HTTPS) must not make it jump
+scrolling = False
+scroll_ms = 0            # time scrolled from Now / Today; below 0 while pausing
+scroll_rest = 0          # time stood still on the last slot (auto switch)
+scroll_tick = 0          # ticks of the last frame that moved it
 current_mode = None
 backlight = None
-_first_slot_press = False   # A went down on the first slot: hold refreshes
+_stop_press = None          # A or C went down during auto scroll: its release stops it
 _b_press = False            # B is down: tap switches hourly / daily, hold opens settings
 
 
@@ -155,6 +169,31 @@ def current_record():
 
 
 # ---- refresh ------------------------------------------------------------------------
+
+_blinking = False
+
+
+def _blink(_timer):
+    if _blinking and ui.blink():
+        display.update()
+
+
+def step_refresh(ticks):
+    """Run the fetcher's next step. Clock and HTTPS steps block for up to a few
+    seconds, so a timer keeps the refresh dot blinking meanwhile (nothing else
+    draws then)."""
+    global _blinking
+    if fetcher.state == net.WIFI or menu is not None or current_record()[1] is None:
+        fetcher.step(ticks)
+        return
+    _blinking = True
+    timer = Timer(period=100, mode=Timer.PERIODIC, callback=_blink)
+    try:
+        fetcher.step(ticks)
+    finally:
+        _blinking = False       # a callback already queued must not draw
+        timer.deinit()
+
 
 def start_refresh(ticks):
     global fetcher, shown_state
@@ -197,11 +236,12 @@ def _temp(value):
     return "%d°" % round(value)
 
 
-def _hhmm(epoch, offset):
+def _date_time(epoch, offset):
+    """The location's own date and time, "2026-12-26 15:30"."""
     if epoch is None:
         return None
     t = clock.civil(epoch, offset)
-    return "%02d:%02d" % (t[3], t[4])
+    return "%04d-%02d-%02d %02d:%02d" % t[:5]
 
 
 def _slot_view(slot, when):
@@ -222,9 +262,13 @@ def build_view(ticks):
             "night": current_mode == mode.SLEEP}
     if auto_dir and next_cycle is not None and len(locations()) > 1:
         # share of the wait to the next switch that has passed, for the header bar
-        wait = cfg["cycle"] * 1000
+        end = scroll_end(ticks)
+        if end is None:
+            passed = 1 - (next_cycle - ticks) / (cfg["cycle"] * 1000)
+        else:
+            passed = (SCROLL_PAUSE_MS + scroll_ms + scroll_rest) / (end + 2 * SCROLL_PAUSE_MS)
         view["auto_bar"] = cfg["bar"]
-        view["auto"] = max(0.0, min(1.0, 1 - (next_cycle - ticks) / wait))
+        view["auto"] = max(0.0, min(1.0, passed))
     if rec is None:
         view["now"] = None
         if error and fetcher is None:
@@ -235,7 +279,7 @@ def build_view(ticks):
             view["lines"] = ("Data: " + forecast.SOURCE,)
         return view
 
-    view["clock"] = _hhmm(now, rec["off"])
+    view["clock"] = _date_time(now, rec["off"])
     view["now"] = _slot_view(forecast.current(rec, now), "Now")
     day = forecast.today(rec, now)
     view["today"] = {
@@ -246,8 +290,16 @@ def build_view(ticks):
     limit = strip_limit(rec, now)
     shown = min(first, limit)
     strip = []
+    lookup = forecast.day_strip if daily else forecast.strip
+    if scrolling and limit > 0:
+        # one more cell than fits: the first one is partly out on the left
+        start, view["shift"] = scroll_position(limit)
+        slots = [lookup(rec, now, (start + i) % (limit + STRIP_SLOTS), 1)[0]
+                 for i in range(STRIP_SLOTS + 1)]
+    else:
+        slots = lookup(rec, now, shown, STRIP_SLOTS)
     if daily:
-        for ahead, slot in forecast.day_strip(rec, now, shown, STRIP_SLOTS):
+        for ahead, slot in slots:
             # "Today", then weekday names; today's cell is highlighted like
             # "Now" in the hourly strip ("Today" is about 28 px of the 32)
             when = "Today" if ahead == 0 else WEEKDAYS[clock.civil(slot["time"], rec["off"])[5]]
@@ -257,14 +309,14 @@ def build_view(ticks):
             item["now"] = ahead == 0
             strip.append(item)
     else:
-        for ahead, slot in forecast.strip(rec, now, shown, STRIP_SLOTS):
+        for ahead, slot in slots:
             when = "Now" if ahead == 0 else "%02d:00" % clock.civil(slot["time"], rec["off"])[3]
             item = _slot_view(slot, when)
             item["now"] = ahead == 0
             strip.append(item)
     view["strip"] = strip
-    view["can_left"] = shown > 0
-    view["can_right"] = shown < limit
+    view["can_left"] = shown > 0 and not scrolling
+    view["can_right"] = shown < limit and not scrolling
     return view
 
 
@@ -318,27 +370,94 @@ def switch_location(step):
         cache["last"] = locs[(current_index(locs) + step) % len(locs)]["key"]
 
 
-def main_input(ticks):
-    global first, next_refresh, menu, _first_slot_press, _b_press, auto_dir, next_cycle
-    _, rec, _, _ = current_record()
-    # As in the badge's own apps: A left, C right, B select.
-    if buttons.tapped(io.BUTTON_A):
-        _first_slot_press = first == 0
+def start_scroll(ticks):
+    global scrolling, scroll_ms, scroll_rest, scroll_tick
+    scrolling = True
+    scroll_rest = 0
+    scroll_ms = first * ui.CELL_PITCH * SCROLL_MS_PER_PX
+    scroll_tick = ticks
+
+
+def restart_scroll():
+    global first, scroll_ms, scroll_rest
+    first = 0
+    scroll_rest = 0
+    scroll_ms = -SCROLL_PAUSE_MS
+
+
+def scroll_end(ticks):
+    """The scroll_ms at which the last slot is in, when reaching it switches the
+    location (auto scroll and auto switch both on); None otherwise."""
+    if not (scrolling and auto_dir) or len(locations()) < 2:
+        return None
+    rec = current_record()[1]
+    limit = strip_limit(rec, clock.now(ticks)) if rec is not None else 0
+    return limit * ui.CELL_PITCH * SCROLL_MS_PER_PX if limit > 0 else None
+
+
+def advance_scroll(ticks):
+    global scroll_ms, scroll_rest, scroll_tick
+    step = min(ticks - scroll_tick, SCROLL_MAX_STEP_MS)
+    scroll_tick = ticks
+    if menu is not None:            # stands still while the settings are open
+        return
+    scroll_ms += step
+    end = scroll_end(ticks)
+    if end is not None and scroll_ms >= end:
+        scroll_rest += scroll_ms - end
+        scroll_ms = end
+        if scroll_rest >= SCROLL_PAUSE_MS:
+            switch_location(auto_dir)
+            restart_scroll()
+
+
+def scroll_position(limit):
+    """(first slot, pixels it has moved out to the left) on the belt."""
+    if limit <= 0:
+        return 0, 0                 # every slot is on screen already
+    px = max(0, scroll_ms) // SCROLL_MS_PER_PX % ((limit + STRIP_SLOTS) * ui.CELL_PITCH)
+    return px // ui.CELL_PITCH, px % ui.CELL_PITCH
+
+
+def stop_scroll(rec, ticks):
+    """Settle on the nearest slot the strip can start from."""
+    global scrolling, first
+    scrolling = False
     if rec is not None:
         limit = strip_limit(rec, clock.now(ticks))
+        start, shift = scroll_position(limit)
+        if shift * 2 >= ui.CELL_PITCH:
+            start += 1
+        first = 0 if start >= limit + STRIP_SLOTS else min(start, limit)
+
+
+def main_input(ticks):
+    global first, next_refresh, menu, _b_press, _stop_press, auto_dir, next_cycle
+    _, rec, _, _ = current_record()
+    # As in the badge's own apps: A left, C right, B select.
+    if scrolling:
+        # letting go stops auto scroll; the press that started it does not count
+        for button in (io.BUTTON_A, io.BUTTON_C):
+            if buttons.tapped(button):
+                _stop_press = button
+        if _stop_press is not None and buttons.released(_stop_press):
+            _stop_press = None
+            stop_scroll(rec, ticks)
+    elif rec is not None:
+        limit = strip_limit(rec, clock.now(ticks))
         first = min(first, limit)
-        if first > 0 and buttons.repeating(io.BUTTON_A, ticks):
-            first -= 1
-        if buttons.repeating(io.BUTTON_C, ticks):
+        if buttons.tapped(io.BUTTON_A):
+            first = max(0, first - 1)
+        if buttons.tapped(io.BUTTON_C):
             first = min(limit, first + 1)
-    # on the first slot, hold A for 1 s to refresh
-    if _first_slot_press:
-        if buttons.long_press(io.BUTTON_A, ticks, HOLD_REFRESH_MS):
-            _first_slot_press = False
-            if fetcher is None:
-                next_refresh = ticks
-        elif buttons.released(io.BUTTON_A):
-            _first_slot_press = False
+        elif buttons.long_press(io.BUTTON_C, ticks, AUTO_HOLD_MS):
+            start_scroll(ticks)
+    # hold A for 1 s to refresh, on any slot; auto scroll goes on
+    if buttons.long_press(io.BUTTON_A, ticks, HOLD_REFRESH_MS):
+        if _stop_press == io.BUTTON_A:
+            _stop_press = None
+        if fetcher is None:
+            next_refresh = ticks
     # B: tap to switch hourly / daily, hold 1 s for the settings
     if buttons.tapped(io.BUTTON_B):
         _b_press = True
@@ -351,6 +470,8 @@ def main_input(ticks):
             _b_press = False
             cfg["step"] = "day" if cfg["step"] == "hour" else "hour"
             first = 0
+            if scrolling:
+                restart_scroll()
     for button, step in ((io.BUTTON_UP, -1), (io.BUTTON_DOWN, 1)):
         if buttons.tapped(button):
             if auto_dir:
@@ -361,6 +482,8 @@ def main_input(ticks):
         elif buttons.long_press(button, ticks, AUTO_HOLD_MS) and len(locations()) > 1:
             auto_dir = step
             next_cycle = ticks + cfg["cycle"] * 1000
+            if scrolling:
+                restart_scroll()
 
 
 def close_settings(ticks):
@@ -398,11 +521,16 @@ def update():
             buttons.swallow(io.pressed)
         woken_until = ticks + WAKE_MS
     if auto_dir:
-        if menu is not None or next_cycle is None:
-            next_cycle = ticks + cfg["cycle"] * 1000     # wait afresh (start, settings closing)
+        if menu is not None or next_cycle is None or scroll_end(ticks) is not None:
+            # wait afresh (start, settings closing, auto scroll stopping)
+            next_cycle = ticks + cfg["cycle"] * 1000
         elif ticks >= next_cycle:
             switch_location(auto_dir)
             next_cycle = ticks + cfg["cycle"] * 1000
+            if scrolling and len(locations()) > 1:
+                restart_scroll()
+    if scrolling:
+        advance_scroll(ticks)
     if buttons.any_activity():
         if io.held:
             woken_until = max(woken_until, ticks + WAKE_MS)
@@ -417,7 +545,7 @@ def update():
     if fetcher is not None:
         # Show each step's label for one frame before running it: HTTPS calls block.
         if shown_state == fetcher.state:
-            fetcher.step(ticks)
+            step_refresh(ticks)
             if fetcher.done:
                 finish_refresh(ticks)
         else:
