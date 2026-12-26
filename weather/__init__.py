@@ -12,6 +12,11 @@
 # The screen is light by day, dark by night and dim at bedtime.
 # Data by Open-Meteo.com (CC BY 4.0); location by freeipapi.com.
 
+# First of all, while the heap is still in one piece.
+import memory
+memory.drop_leftovers()
+memory.reserve()
+
 import gc
 import os
 
@@ -44,8 +49,6 @@ ui.init(
     # all other text: Mona Sans Bold, which stays solid at small sizes
     picovector.Font.load(APP_DIR + "/sans-bold.af"),
 )
-
-net.reserve()       # while the heap is still in one piece
 
 REFRESH_EVERY_MS = 30 * 60 * 1000
 GEO_EVERY_MS = 6 * 60 * 60 * 1000
@@ -108,10 +111,13 @@ if not cities and not cfg["location"]:
 
 
 def _save(name, data):
+    memory.release()        # room for the JSON
     try:
         State.save(name, data)
-    except OSError as e:
+    except (OSError, MemoryError) as e:
         print("[weather] save %s failed: %r" % (name, e))
+    finally:
+        memory.reserve()
 
 
 # ---- runtime state -----------------------------------------------------------------
@@ -250,6 +256,31 @@ def _slot_view(slot, when):
             "temp": _temp(slot.get("t")), "when": when}
 
 
+def _facts(day, current):
+    """[(icon, value, unit, tone)]: today's chance of rain, the wind and the
+    humidity now; those the forecast lacks are left out."""
+    facts = []
+    if day.get("pp") is not None:
+        facts.append((wmo.UMBRELLA, "%d%%" % day["pp"], "", "rain"))
+    if current.get("w") is not None:
+        facts.append((wmo.WIND, "%d" % round(current["w"]), "m/s", "cloud"))
+    if current.get("rh") is not None:
+        facts.append((wmo.DROPLET, "%d%%" % current["rh"], "", "ice"))
+    return facts
+
+
+FACT_MS = 3000           # each fact shows this long: all three within a 10 s auto switch
+_fact_key = None         # the location whose facts are showing...
+_fact_since = 0          # ...and since when: each location starts from the first
+
+
+def _fact_index(key, count, ticks):
+    global _fact_key, _fact_since
+    if key != _fact_key:
+        _fact_key, _fact_since = key, ticks
+    return (ticks - _fact_since) // FACT_MS % count if count else 0
+
+
 def build_view(ticks):
     loc, rec, index, count = current_record()
     now = clock.now(ticks)
@@ -280,12 +311,12 @@ def build_view(ticks):
         return view
 
     view["clock"] = _date_time(now, rec["off"])
-    view["now"] = _slot_view(forecast.current(rec, now), "Now")
+    current = forecast.current(rec, now)
+    view["now"] = _slot_view(current, "Now")
     day = forecast.today(rec, now)
-    view["today"] = {
-        "hilo": "%s/%s" % (_temp(day.get("hi")), _temp(day.get("lo"))),
-        "rain": None if day.get("pp") is None else "%d%%" % day["pp"],
-    }
+    view["hilo"] = "%s/%s" % (_temp(day.get("hi")), _temp(day.get("lo")))
+    view["facts"] = _facts(day, current)
+    view["fact"] = _fact_index(loc["key"], len(view["facts"]), ticks)
     daily = cfg["step"] == "day"
     limit = strip_limit(rec, now)
     shown = min(first, limit)

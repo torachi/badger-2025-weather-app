@@ -68,7 +68,7 @@ def set_theme(name):
 # in init(): made as needed, they broke the heap into pieces that left TLS
 # hardly any block of the size it needs.
 _images = []
-_glide = {"hero": None, "footer": None, "cells": {}}
+_glide = {"hero": None, "footer": None, "fact": None, "cells": {}}
 
 
 def end_glide():
@@ -264,21 +264,25 @@ def draw(view):
         _empty(view)
     else:
         _dot(view)
-        _hero(view["now"], view["today"], view.get("unit", ""))
+        _hero(view["now"], view["hilo"], view["facts"], view.get("unit", ""))
+        _fact(view)
         _strip(view["strip"], view["can_left"], view["can_right"])
 
 
 def _draw_glide(view):
-    hero = (view["now"], view["today"], view.get("unit", ""))
+    hero = (view["now"], view["hilo"], view["facts"], view.get("unit", ""))
     screen.brush = BG
     if hero != _glide["hero"]:
         screen.clear()
         _hero(*hero)
         _glide["hero"] = hero
-        _glide["footer"] = None
+        _glide["footer"] = _glide["fact"] = None
     else:
         screen.draw(shapes.rectangle(0, 0, W, HEADER_H))
     _header(view)
+    if view["fact"] != _glide["fact"]:
+        _fact(view)
+        _glide["fact"] = view["fact"]
     footer = _footer_key(view)
     if footer != _glide["footer"]:
         screen.brush = BG
@@ -413,28 +417,52 @@ CELL_PITCH = CELL_W + CELL_GAP
 BIG_Y, BIG_SIZE = 5, 38    # the big temperature's text origin and full size
 
 
-def _hero(now, today, unit):
-    h = line_height()
+def _fact_width(fact):
+    """Icon, value and unit (in the small style, so "12m/s" stays short)."""
+    w = 13 + width(fact[1])
+    if fact[2]:
+        with small_font():
+            w += 1 + width(fact[2])
+    return w
+
+
+def _fact(view):
+    """Under the high / low, on the big digits' baseline: the chance of rain,
+    the wind and the humidity in turn."""
+    facts = view["facts"]
+    if not facts:
+        return
+    base = BIG_Y + BIG_SIZE
+    x = W - 3
+    room = max(_fact_width(fact) for fact in facts)
+    screen.brush = BG
+    screen.draw(shapes.rectangle(x - room, base - 11, W - x + room, 14))
+    char, value, unit, key = facts[view["fact"]]
+    if unit:
+        with small_font():
+            text(unit, x, base - baseline_offset(), TONES[key], "right")
+            x -= width(unit) + 1
+    text(value, x, base - baseline_offset(), TONES[key], "right")
+    icon(char, x - width(value) - 13, base - 10, 10, TONES[key])
+
+
+def _hero(now, hilo, facts, unit):
     icon(now["icon"], 5, 18, 42, tone(now["tone"], now["day"]))
     # the right column's widest line limits the big temperature: step down
     # from 38 until "-12°" and the like fit beside it
-    room = W - 3 - max(width(today["hilo"]), width(today["rain"] or "") + 13) - 6 - 53
+    room = W - 3 - max([width(hilo)] + [_fact_width(fact) for fact in facts]) - 6 - 53
     size = BIG_SIZE
     while size > 20 and big_width(now["temp"], size, unit) > room:
         size -= 2
-    # a smaller size keeps the baseline, so it still lines up with the rain
+    # a smaller size keeps the baseline, so it still lines up with the facts
     base = BIG_Y + BIG_SIZE
     big(now["temp"], 53, base - size, size, TEXT, unit)
-    # today's high / low and the rain chance span the big digits at full
-    # size: the high / low's cap top on the digits' top, the rain's baseline
+    # today's high / low and the facts (see _fact) span the big digits at full
+    # size: the high / low's cap top on the digits' top, the facts' baseline
     # on their baseline (fixed, so a shrunken "-40°F" cannot squeeze them)
     col = W - 3
     top = BIG_Y + BIG_SIZE * 3 // 8
-    text(today["hilo"], col, top - cap_offset(), TEXT, "right")
-    if today["rain"]:
-        ry = base - baseline_offset()
-        text(today["rain"], col, ry, TONES["rain"], "right")
-        icon("o", col - width(today["rain"]) - 13, base - 10, 10, TONES["rain"])
+    text(hilo, col, top - cap_offset(), TEXT, "right")
     # the weather in words under the big temperature
     text(fit(now["label"], W - 3 - 54), 54, STRIP_Y - line_height() - 2, TEXT)
 

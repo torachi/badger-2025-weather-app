@@ -17,6 +17,7 @@
 import sys
 
 import buttons
+import memory
 import mode
 import places
 from badgeware import io
@@ -221,10 +222,14 @@ class Settings:
 
 
 def _catalog():
-    import catalog
-    return catalog
+    if "catalog" not in sys.modules:
+        memory.release()        # room to compile it
+        import catalog
+        memory.reserve()
+    return sys.modules["catalog"]
 
 
 def _forget_catalog():
     # About 100 cities: free them once the Add city screens are closed.
     sys.modules.pop("catalog", None)
+    memory.reserve()            # if it did not fit beside the catalogue

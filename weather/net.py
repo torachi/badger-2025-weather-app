@@ -13,6 +13,7 @@ import json
 import clock
 import forecast
 import geo
+import memory
 import places
 
 MAX_FORECAST_BYTES = 32 * 1024    # a real response is about 1.4 KB a location
@@ -38,8 +39,8 @@ except ImportError:  # desktop tests
 _ntp_done = False
 
 
-def read_limited(stream, limit):
-    """The whole body, but never more than `limit` bytes (ValueError if longer)."""
+def read_chunks(stream, limit):
+    """The body in pieces, but never more than `limit` bytes (ValueError if longer)."""
     parts = []
     size = 0
     while True:
@@ -50,43 +51,33 @@ def read_limited(stream, limit):
         if size > limit:
             raise ValueError("response too large")
         parts.append(chunk)
-    return b"".join(parts)
+    return parts
 
 
-# TLS needs one block of over 16 KB. While the app runs its heap breaks into
-# pieces: with 110 KB free the largest was at times 15 KB, and requests failed
-# with OSError 12. So a block is set aside at the start, and freed only for the
-# length of a request.
-RESERVE_BYTES = 40 * 1024
-_reserve = None
-
-
-def reserve():
-    global _reserve
-    if _reserve is None:
-        gc.collect()
-        try:
-            _reserve = bytearray(RESERVE_BYTES)
-        except MemoryError:
-            print("[weather] no block to set aside for TLS")
+def read_limited(stream, limit):
+    return b"".join(read_chunks(stream, limit))
 
 
 def get_json(url, limit):
-    global _reserve
-    _reserve = None
-    gc.collect()
+    memory.release()        # room for TLS
     try:
         return _fetch_json(url, limit)
     finally:
-        reserve()
+        memory.reserve()
 
 
 def _fetch_json(url, limit):
     stream = urlopen(url)
     try:
-        body = read_limited(stream, limit)
+        parts = read_chunks(stream, limit)
     finally:
         stream.close()
+    # Five locations are about 10 KB: join them only once TLS has let go of its
+    # buffers, or there is no block of that size.
+    stream = None
+    gc.collect()
+    body = b"".join(parts)
+    parts = None
     return json.loads(body)
 
 

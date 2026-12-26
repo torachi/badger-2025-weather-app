@@ -11,8 +11,8 @@ redesigned for the 2025 badge's smaller screen and memory.
 
 ## Features
 
-- **Today at a glance.** Current conditions in words, today's high and low and
-  chance of rain, and a strip of the next 4 hours (scroll through 24) or days (7).
+- **Today at a glance.** Current conditions in words, today's high and low, the
+  chance of rain, wind and humidity in turn, and a strip of the next 4 hours (scroll through 24) or days (7).
 - **Here + up to 4 cities.** "Here" comes from your public IP address
   ([freeipapi.com](https://freeipapi.com/)) and can be switched off. Cities are
   added on the badge from a built-in list of about 100.

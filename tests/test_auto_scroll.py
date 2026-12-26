@@ -149,6 +149,15 @@ class AutoScrollTest(unittest.TestCase):
                      "tap('DOWN'); run(1100, 'DOWN'); frame(); where();"
                      "out.append(app.auto_dir)"), [[0, 0], 1])
 
+    def test_facts_take_turns_and_start_over_with_a_new_location(self):
+        self.assertEqual(
+            scenario("full = app._facts({'pp': 91}, {'w': 3.6, 'rh': 45});"
+                     "out += [[f[1] + f[2] for f in full], len(app._facts({}, {'rh': 45}))];"
+                     "out += [app._fact_index('a', 3, t) for t in (1000, 3900, 4000, 7000, 10000)];"
+                     "out += [app._fact_index('b', 3, t) for t in (14000, 17000)];"
+                     "out.append(app._fact_index('b', 0, 18000))"),
+            [["91%", "4m/s", "45%"], 1, 0, 0, 1, 2, 0, 0, 1, 0])
+
     def test_strip_that_fits_uses_the_timer(self):
         self.assertEqual(
             scenario(self.TWO + "app.strip_limit = lambda rec, now: 0; app.start_scroll(io.ticks);"
