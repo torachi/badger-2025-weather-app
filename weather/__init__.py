@@ -52,7 +52,8 @@ ui.init(
 
 REFRESH_EVERY_MS = 30 * 60 * 1000
 GEO_EVERY_MS = 6 * 60 * 60 * 1000
-RETRY_MS = (60_000, 120_000, 300_000)
+RETRY_MS = (5_000, 60_000, 120_000, 300_000)    # the first one is silent: no error shown
+LOG_KEEP = 8            # failed refreshes kept in /state/weather_log.json
 STRIP_SLOTS = 4
 HOLD_REFRESH_MS = 1000  # hold A this long to refresh
 HOLD_SETTINGS_MS = 1000 # hold B this long to open the settings
@@ -208,6 +209,18 @@ def start_refresh(ticks):
     shown_state = None
 
 
+def log_failure(ticks):
+    """Keep why the last few refreshes failed: connecting a computer to look
+    restarts the badge, and the reason would be gone."""
+    saved = {"log": []}
+    State.load("weather_log", saved)
+    log = saved["log"] if isinstance(saved.get("log"), list) else []
+    log.append({"at": clock.now(ticks), "up": ticks // 1000, "try": failures + 1,
+                "error": fetcher.error, "detail": fetcher.detail,
+                "free": gc.mem_free(), "reserve": memory.held()})
+    _save("weather_log", {"log": log[-LOG_KEEP:]})
+
+
 def finish_refresh(ticks):
     global fetcher, failures, next_refresh, last_geo, fresh, error
     if fetcher.state == net.DONE:
@@ -223,7 +236,12 @@ def finish_refresh(ticks):
         error = None
         next_refresh = ticks + REFRESH_EVERY_MS
     else:
-        error = fetcher.error
+        try:
+            log_failure(ticks)
+        except Exception as e:  # noqa: BLE001 - the log must never stop the app
+            print("[weather] log failed:", repr(e))
+        if failures:            # one failure is often a passing one: try again first
+            error = fetcher.error
         next_refresh = ticks + RETRY_MS[min(failures, len(RETRY_MS) - 1)]
         failures += 1
     fetcher = None

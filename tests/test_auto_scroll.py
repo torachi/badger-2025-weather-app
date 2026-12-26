@@ -192,5 +192,62 @@ class AutoScrollTest(unittest.TestCase):
             [[0, 25], [0, 25], True])
 
 
+class FailedRefreshTest(unittest.TestCase):
+    SETUP = '''
+import gc
+gc.mem_free = lambda: 1000
+stored = {}
+app.State.load = lambda name, data: data.update(stored.get(name, {}))
+app.State.save = lambda name, data: stored.__setitem__(name, data)
+app.clock.now = lambda ticks: None
+def fail(ticks):
+    app.start_refresh(ticks)
+    app.fetcher._fail("No Wi-Fi", "status 1")
+    app.finish_refresh(ticks)
+'''
+
+    def test_first_failure_is_retried_before_it_shows(self):
+        self.assertEqual(scenario(self.SETUP + """
+for t in (0, 5000, 65000):
+    fail(t); out.append([app.error, app.next_refresh - t])
+"""), [[None, 5000], ["No Wi-Fi", 60000], ["No Wi-Fi", 120000]])
+
+    def test_the_reasons_are_kept_but_only_the_last_few(self):
+        first, last, count = scenario(self.SETUP + """
+fail(7000)
+out.append(stored["weather_log"]["log"][0])
+for t in range(10): fail(t * 1000)
+log = stored["weather_log"]["log"]
+out.extend([log[-1]["try"], len(log)])
+""")
+        self.assertEqual((first["error"], first["detail"], first["up"], first["try"]),
+                         ("No Wi-Fi", "Connecting Wi-Fi: status 1", 7, 1))
+        self.assertEqual((last, count), (11, 8))
+
+    def test_wifi_is_joined_again_when_the_first_try_fails(self):
+        self.assertEqual(scenario("""
+class Wlan:
+    joins, at = 0, 0
+    def active(self, on): pass
+    def connect(self, *creds): self.joins += 1; self.at = now
+    def status(self): return 1 if now - self.at < 3000 else (3 if self.joins > 1 else -1)
+    def isconnected(self): return self.status() == 3
+wlan = Wlan()
+app.net.network = types.SimpleNamespace(WLAN=lambda _: wlan, STA_IF=0)
+app.net.wifi_secrets = lambda: ("name", "secret")
+refresh = app.net.Refresh(None, True, [], True, 0)
+for now in range(0, 20000, 100):
+    refresh.step(now)
+    if refresh.state != app.net.WIFI: break
+out.extend([refresh.state == app.net.SYNC, wlan.joins, now])
+"""), [True, 2, 6000])
+
+    def test_a_damaged_log_is_replaced(self):
+        self.assertEqual(scenario(self.SETUP + """
+stored["weather_log"] = {"log": "x"}
+fail(0); out.append(len(stored["weather_log"]["log"]))
+"""), [1])
+
+
 if __name__ == "__main__":
     unittest.main()

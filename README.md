@@ -28,6 +28,8 @@ redesigned for the 2025 badge's smaller screen and memory.
 - **Readable on 160x120.** Text is Mona Sans Bold, whose strokes stay solid at
   small sizes; the big temperature has rounder digits built from Mona Sans.
 - **Works offline.** The last forecast and your settings live in `/state`.
+  Beside the Open-Meteo.com credit, a blinking dot means refreshing and a
+  steady × that the last refresh failed.
 - **One small request.** All locations come from one
   [Open-Meteo](https://open-meteo.com/) request, about 2 KB a location.
 
@@ -123,6 +125,7 @@ seconds); it does nothing else.
 | --- | --- |
 | `weather/__init__.py` | App state, input, refresh scheduling and the view model |
 | `weather/net.py` | One refresh as a per-frame state machine: Wi-Fi, NTP, IP location, forecast |
+| `weather/memory.py` | Sets memory aside for HTTPS before anything else loads |
 | `weather/forecast.py` | Open-Meteo request and parsing, hourly and daily lookups |
 | `weather/settings.py`, `weather/buttons.py` | Settings menus; taps, repeats and long presses |
 | `weather/places.py`, `weather/catalog.py`, `weather/cities.py` | The city list, the cities offered, the starting list |
@@ -161,7 +164,9 @@ checks, no crash on bad data).
   presence, not your address.
 - On the badge, `/state/weather.json` holds the "Here" city, its rounded
   coordinates and the cached forecasts; `/state/weather_cfg.json` your
-  settings; `/state/weather_cities.json` your cities. Turning Location off
+  settings; `/state/weather_cities.json` your cities;
+  `/state/weather_log.json` when and why the last 8 failed refreshes failed
+  (no location). Turning Location off
   deletes the "Here" entry and stops the lookup.
 - The app sends no analytics and has no accounts.
 

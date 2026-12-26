@@ -15,7 +15,7 @@
 - **°C / °F。**
 - **昼はライト、夜はダーク、就寝時間は暗め。** 現在地の日の出・日の入りで自動的に切り替わります(ライト/ダークで固定も可)。モードごとに画面の明るさも変わります。
 - **160×120でも読みやすい。** 文字は小さくても線がつぶれない Mona Sans Bold、大きな気温は Mona Sans から作った丸みのある数字で描きます。
-- **オフラインでも表示。** 最後の予報と設定は `/state` に保存されます。
+- **オフラインでも表示。** 最後の予報と設定は `/state` に保存されます。Open-Meteo.com の右の点滅する点は更新中、点滅しない × は直近の更新の失敗を表します。
 - **通信は1回だけ、小さく。** 全地点を [Open-Meteo](https://open-meteo.com/) への1回のリクエストで取得します(1地点あたり約2KB)。
 
 ## 必要なもの
@@ -99,6 +99,7 @@ Universe 2026 バッジでは動きません。2026バッジには [badger-2026-
 | --- | --- |
 | `weather/__init__.py` | アプリの状態、入力、更新のタイミング、表示内容 |
 | `weather/net.py` | 1回の更新をフレームごとに進める:Wi-Fi、NTP、現在地、予報 |
+| `weather/memory.py` | HTTPS 通信用のメモリを、ほかの読み込みより先に確保 |
 | `weather/forecast.py` | Open-Meteo へのリクエストと解析、時間別・日別の取り出し |
 | `weather/settings.py`、`weather/buttons.py` | 設定メニュー。短押し・連続・長押しの判定 |
 | `weather/places.py`、`weather/catalog.py`、`weather/cities.py` | 都市リスト、追加できる都市、最初の都市リスト |
@@ -125,7 +126,7 @@ Universe 2026 バッジでは動きません。2026バッジには [badger-2026-
 | [Open-Meteo](https://open-meteo.com/en/terms) | 公開IPアドレスと、表示する全地点(現在地を含む)の座標 |
 
 - 現在地は保存・送信の前に小数点以下2桁(約1km)に丸めます。もともと大まかな推定で、多くの場合は住所ではなく通信事業者の拠点の位置です。
-- バッジ上では、`/state/weather.json` に現在地の都市名・丸めた座標・予報、`/state/weather_cfg.json` に設定、`/state/weather_cities.json` に都市リストを保存します。Location を Off にすると現在地の情報を消し、推定も止めます。
+- バッジ上では、`/state/weather.json` に現在地の都市名・丸めた座標・予報、`/state/weather_cfg.json` に設定、`/state/weather_cities.json` に都市リスト、`/state/weather_log.json` に失敗した更新の時刻と理由(直近8件、位置情報なし)を保存します。Location を Off にすると現在地の情報を消し、推定も止めます。
 - 利用状況の送信やアカウントはありません。
 
 ## 開発

@@ -31,6 +31,10 @@ def reserve():
     return _block is not None
 
 
+def held():
+    return _block is not None
+
+
 def release():
     global _block
     _block = None

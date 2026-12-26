@@ -368,11 +368,17 @@ _dot_on = None
 
 
 def _dot(view):
-    """Right of the credit: blinking while refreshing, steady when offline."""
+    """Right of the credit: a blinking dot while refreshing, a steady cross when
+    the last refresh failed. The shapes differ because at bedtime all is amber."""
     if view.get("busy"):
         _draw_dot(_blink_phase(), ACCENT)
     else:
-        _draw_dot(bool(view.get("offline")), WARN)
+        _draw_dot(False, ACCENT)
+        if view.get("offline"):
+            screen.brush = WARN
+            for i in range(5):
+                screen.draw(shapes.rectangle(DOT_X - 2 + i, DOT_Y - 2 + i, 1, 1))
+                screen.draw(shapes.rectangle(DOT_X + 2 - i, DOT_Y - 2 + i, 1, 1))
 
 
 def _blink_phase():
