@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build the weather app's Font Awesome icon font and menu icon.
+"""Build the weather app's Font Awesome icon font.
 
 Downloads a pinned Font Awesome Free release from the npm registry, reads the
 solid SVG icons listed in GLYPHS, assigns each one a printable ASCII character,
 and encodes their outlines as an Alright Font (.af) that the badge's vector
-text renderer loads with font.load(). It also rasterises the menu icon
-(icon.png).
+text renderer loads with font.load(). The menu icon, icon.png, is the app's own
+drawing: see build_app_icon.py.
 
 Licensing: Font Awesome Free licenses its SVG icons under CC BY 4.0 but its
 web/desktop font files under SIL OFL 1.1 (Reserved Font Name "Font Awesome").
@@ -77,8 +77,6 @@ GLYPHS = {
 
 BOX = 127.0          # icon square, in font units (128 units = font_size)
 FLATNESS = 0.4       # max curve deviation in font units
-ICON_PNG_GLYPH = "d" # cloud-sun for the launcher tile
-ICON_PNG_SIZE = 24
 
 
 class FlattenPen(BasePen):
@@ -276,26 +274,22 @@ def main():
     data = encode_af(glyphs)
     (OUTPUT / "weather-icons.af").write_bytes(data)
 
-    icon = rasterise(rendered[ICON_PNG_GLYPH], ICON_PNG_SIZE, fill=(255, 210, 90, 255))
-    icon.save(OUTPUT / "icon.png")
-
     (OUTPUT / "ICONS_LICENSE.txt").write_text(
-        "Icons in weather-icons.af and icon.png\n"
-        "======================================\n\n"
+        "Icons in weather-icons.af\n"
+        "=========================\n\n"
         f"Source: Font Awesome Free {FA_VERSION} by Fonticons, Inc. - https://fontawesome.com\n"
         "Licence: Creative Commons Attribution 4.0 International (CC BY 4.0)\n"
         "         https://creativecommons.org/licenses/by/4.0/\n"
         "Icons used (solid style, SVG files only): " + ", ".join(GLYPHS.values()) + ".\n\n"
         "Changes made by tools/build_weather_icons.py: the SVG outlines were\n"
         "flattened into polylines, scaled into a 127-unit square, remapped to ASCII\n"
-        "characters and encoded in the Alright Font (.af) format; icon.png is the\n"
-        "cloud-sun icon rasterised at 24x24 and coloured. No Font Awesome font file\n"
-        "(SIL OFL 1.1) was used, and these files are not Font Awesome fonts.\n"
+        "characters and encoded in the Alright Font (.af) format. No Font Awesome font\n"
+        "file (SIL OFL 1.1) was used, and this file is not a Font Awesome font.\n"
         "Font Awesome does not endorse this project.\n\n"
         f"Source tarball: {FA_TARBALL}\n"
         f"SHA-256: {digest}\n\n"
         "The upstream licence notice from that release follows for reference; of it,\n"
-        "the \"Icons: CC BY 4.0\" section applies to these files.\n\n"
+        "the \"Icons: CC BY 4.0\" section applies to this file.\n\n"
         f"{license_text}",
         encoding="utf-8")
 

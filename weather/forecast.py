@@ -14,7 +14,7 @@ SOURCE = "Open-Meteo.com"
 HOURS = 24          # hourly slots fetched (the strip scrolls through them)
 DAYS = 7            # daily slots fetched (the strip's daily view)
 
-CURRENT = ("temperature_2m", "weather_code", "is_day")
+CURRENT = ("temperature_2m", "weather_code", "is_day", "relative_humidity_2m", "wind_speed_10m")
 HOURLY = ("temperature_2m", "weather_code", "is_day", "precipitation_probability")
 DAILY = ("weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_probability_max")
 # Sunrise and sunset (Unix seconds) pick the light or dark theme.
@@ -25,8 +25,9 @@ _SHORT = {
     "temperature_2m": "t", "weather_code": "c", "is_day": "d",
     "precipitation_probability": "pp", "temperature_2m_max": "hi",
     "temperature_2m_min": "lo", "precipitation_probability_max": "pp",
+    "relative_humidity_2m": "rh", "wind_speed_10m": "w",
 }
-_INTS = ("c", "d", "pp")
+_INTS = ("c", "d", "pp", "rh")
 
 
 def _fmt_coord(value):
@@ -43,7 +44,7 @@ def build_url(points):
             "&hourly=" + ",".join(HOURLY) +
             "&daily=" + ",".join(DAILY + SUN) +
             "&forecast_hours=%d&forecast_days=%d" % (HOURS, DAYS) +
-            "&timezone=auto&timeformat=unixtime")
+            "&wind_speed_unit=ms&timezone=auto&timeformat=unixtime")
 
 
 # Responses are untrusted (see net.py): keep only finite values in a range no
@@ -167,11 +168,12 @@ def hour_slot(record, index):
 
 
 def current(record, now):
-    """Conditions now: the API's "current" block if fresh, else the hourly slot."""
+    """Conditions now: the API's "current" block if fresh, else the hourly slot
+    (which has no humidity "rh" or wind "w")."""
     cur = record.get("now")
     if cur and (now is None or abs(now - cur["time"]) < 5400):
         slot = hour_slot(record, hour_index(record, now))
-        for key in ("t", "c", "d"):
+        for key in ("t", "c", "d", "rh", "w"):
             if cur.get(key) is not None:
                 slot[key] = cur[key]
         slot["time"] = cur["time"]

@@ -65,6 +65,16 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(slot["t"], round(OM["current"]["temperature_2m"], 1))
         self.assertEqual(slot["c"], OM["current"]["weather_code"])
 
+    def test_wind_and_humidity_only_with_the_live_block(self):
+        self.assertIn("wind_speed_10m", forecast.build_url([(1, 2)]))
+        self.assertIn("wind_speed_unit=ms", forecast.build_url([(1, 2)]))
+        live = dict(OM["current"], relative_humidity_2m=45, wind_speed_10m=3.24)
+        rec = forecast.parse(dict(OM, current=live))
+        slot = forecast.current(rec, self.now)
+        self.assertEqual((slot["rh"], slot["w"]), (45, 3.2))
+        self.assertIsNone(forecast.current(rec, self.now + 7200).get("w"))
+        self.assertIsNone(forecast.current(self.rec, self.now).get("rh"))   # an older cache
+
     def test_current_without_clock(self):
         self.assertIsNotNone(forecast.current(self.rec, None))
 

@@ -4,7 +4,9 @@
 #
 # Text is vector Mona Sans Bold; the big temperature has its own digits font.
 
-from badgeware import screen, brushes, shapes
+import time
+
+from badgeware import screen, brushes, shapes, Image
 
 W, H = 160, 120
 SOURCE = "Open-Meteo.com"
@@ -51,11 +53,28 @@ TONES = {}
 def set_theme(name):
     """Switch every colour below to the "light", "dark" or "night" palette."""
     global BG, CELL, CELL_NOW, TEXT, MUTED, ACCENT, WARN, TONES
+    end_glide()                 # drawn in the old colours
     theme = THEMES[name]
     c = theme["ui"]
     BG, CELL, CELL_NOW = c["bg"], c["cell"], c["cell_now"]
     TEXT, MUTED, ACCENT, WARN = c["text"], c["muted"], c["accent"], c["warn"]
     TONES = theme["tones"]
+
+
+# While the panel glides (auto scroll) a full redraw, about 85 ms, would show as
+# jerks. So each cell is drawn once into a small image that is then copied to
+# its place (0.2 ms), and the hero and the footer are redrawn only when they
+# change: the screen keeps the last frame. The images (6 KB each) are made once,
+# in init(): made as needed, they broke the heap into pieces that left TLS
+# hardly any block of the size it needs.
+_images = []
+_glide = {"hero": None, "footer": None, "fact": None, "cells": {}}
+
+
+def end_glide():
+    """Forget what is on screen and in the cell images."""
+    _glide["hero"] = None
+    _glide["cells"] = {}
 
 
 set_theme("dark")
@@ -74,6 +93,10 @@ def init(icons, digits, sans):
     _fonts["icons"] = icons
     _fonts["digits"] = digits
     _fonts["text"] = sans
+    for _ in range(GLIDE_CELLS):
+        image = Image(0, 0, CELL_W, CELL_H)
+        image.antialias = Image.X4
+        _images.append(image)
 
 
 class small_font:
@@ -229,14 +252,49 @@ def fit(value, room):
 # ---- screen ----------------------------------------------------------------------
 
 def draw(view):
+    if view.get("shift") is not None:
+        _draw_glide(view)
+        return
+    end_glide()
     screen.brush = BG
     screen.clear()
     _header(view)
+    _footer(view)
     if view.get("now") is None:
         _empty(view)
     else:
-        _hero(view["now"], view["today"], view.get("unit", ""))
+        _dot(view)
+        _hero(view["now"], view["hilo"], view["facts"], view.get("unit", ""))
+        _fact(view)
         _strip(view["strip"], view["can_left"], view["can_right"])
+
+
+def _draw_glide(view):
+    hero = (view["now"], view["hilo"], view["facts"], view.get("unit", ""))
+    screen.brush = BG
+    if hero != _glide["hero"]:
+        screen.clear()
+        _hero(*hero)
+        _glide["hero"] = hero
+        _glide["footer"] = _glide["fact"] = None
+    else:
+        screen.draw(shapes.rectangle(0, 0, W, HEADER_H))
+    _header(view)
+    if view["fact"] != _glide["fact"]:
+        _fact(view)
+        _glide["fact"] = view["fact"]
+    footer = _footer_key(view)
+    if footer != _glide["footer"]:
+        screen.brush = BG
+        screen.draw(shapes.rectangle(0, FOOTER_Y, W, H - FOOTER_Y))
+        _footer(view)
+        _glide["footer"] = footer
+    _dot(view)
+    _strip_glide(view["strip"], view["shift"])
+
+
+HEADER_H = 17       # rows of the header, with the auto switch bar
+FOOTER_Y = 107      # the credit, the refresh dot and the date
 
 
 # A city name that does not fit beside the clock scrolls slowly within its
@@ -252,26 +310,16 @@ def _scroll_offset(overflow, ticks):
 
 
 def _header(view):
-    clock_text = view.get("clock") or ""
-    dot = view.get("busy") or view.get("offline")
     name = view.get("city") or "Weather"
     here = view.get("here")
     x = 14 if here else 4
-
     auto = view.get("auto")
     right = W - 3
-    if clock_text:
-        right -= width(clock_text) + 3
-    if dot:
-        right -= 7
-    tag_x = right
     if auto is not None:
         with small_font():
             tag_w = width("AUTO") + 6
-        tag_x = right - tag_w
-        right = tag_x - 3
+        right -= tag_w + 3
     room = right - 2 - x
-
     overflow = width(name) - room
     if overflow > 0:
         text(name, x - _scroll_offset(overflow, view.get("ticks", 0)), 2, TEXT)
@@ -281,25 +329,79 @@ def _header(view):
         screen.draw(shapes.rectangle(x + room, 0, W - x - room, 16))
     else:
         text(name, x, 2, TEXT)
-
-    if clock_text:
-        text(clock_text, W - 3, 2, MUTED, "right")
-    # refresh / offline indicator: a dot left of the clock
-    if dot:
-        screen.brush = ACCENT if view.get("busy") else WARN
-        screen.draw(shapes.circle(right + 5, 2 + line_height() / 2, 2))
     if here:
         icon("p", 3, 2, 9, ACCENT)
     if auto is not None:
-        # "AUTO" while locations switch by themselves (hold UP / DOWN), and the
-        # time to the next switch as a bar under the header
+        # "AUTO" while locations switch by themselves (hold UP / DOWN)
+        tag_x = W - 3 - tag_w
         box(tag_x, 2, tag_w, 12, ACCENT, 2)
         with small_font():
             text("AUTO", tag_x + 3, 4, BG)
-        # no moving bar at bedtime, nor when Settings > Auto bar is Off
-        if view.get("auto_bar", True) and not view.get("night"):
-            screen.brush = ACCENT
-            screen.draw(shapes.rectangle(0, 16, int(W * auto), 1))
+    # the time to the next automatic switch, as a bar under the header; not at
+    # bedtime, nor when Settings > Auto bar is Off
+    if auto is not None and view.get("auto_bar", True) and not view.get("night"):
+        screen.brush = ACCENT
+        screen.draw(shapes.rectangle(0, 16, int(W * auto), 1))
+
+
+def _footer_key(view):
+    return view.get("clock"), view.get("now") is not None
+
+
+def _footer(view):
+    """Under the panel, on one baseline: the data source on the left, the date
+    and time on the right."""
+    base = FOOTER_Y + 10
+    if view.get("now") is not None:
+        # credited on every forecast screen (CC BY 4.0); without a forecast,
+        # _empty() names the source
+        with small_font("tiny"):
+            text(SOURCE, 4, base - baseline_offset(), MUTED)
+    if view.get("clock"):
+        with small_font():
+            text(view["clock"], W - 3, base - baseline_offset(), MUTED, "right")
+
+
+BLINK_MS = 400
+DOT_X, DOT_Y = 71, FOOTER_Y + 7     # between the credit (ends at 67) and the date (74)
+_dot_on = None
+
+
+def _dot(view):
+    """Right of the credit: a blinking dot while refreshing, a steady cross when
+    the last refresh failed. The shapes differ because at bedtime all is amber."""
+    if view.get("busy"):
+        _draw_dot(_blink_phase(), ACCENT)
+    else:
+        _draw_dot(False, ACCENT)
+        if view.get("offline"):
+            screen.brush = WARN
+            for i in range(5):
+                screen.draw(shapes.rectangle(DOT_X - 2 + i, DOT_Y - 2 + i, 1, 1))
+                screen.draw(shapes.rectangle(DOT_X + 2 - i, DOT_Y - 2 + i, 1, 1))
+
+
+def _blink_phase():
+    return time.ticks_ms() // BLINK_MS % 2 == 0
+
+
+def _draw_dot(on, brush):
+    global _dot_on
+    _dot_on = on
+    screen.brush = BG
+    screen.draw(shapes.rectangle(DOT_X - 2, DOT_Y - 2, 5, 5))
+    if on:
+        screen.brush = brush
+        screen.draw(shapes.circle(DOT_X + 0.5, DOT_Y + 0.5, 2))
+
+
+def blink():
+    """Keep the refresh dot blinking between frames; True if the screen changed."""
+    on = _blink_phase()
+    if on == _dot_on:
+        return False
+    _draw_dot(on, ACCENT)
+    return True
 
 
 def _empty(view):
@@ -311,82 +413,135 @@ def _empty(view):
         text(line, W // 2, y, MUTED, "center")
 
 
-# The hourly / daily panel along the bottom, sized to its contents; the hero
+# The hourly / daily panel above the footer, sized to its contents; the hero
 # above gets the rest.
-STRIP_Y = 74
+STRIP_Y = 62
 CELL_W, CELL_GAP, CELL_PAD, CELL_ICON = 34, 4, 3, 18
+CELL_PITCH = CELL_W + CELL_GAP
 
 
-BIG_Y, BIG_SIZE = 17, 38    # the big temperature's text origin and full size
+BIG_Y, BIG_SIZE = 5, 38    # the big temperature's text origin and full size
 
 
-def _hero(now, today, unit):
-    h = line_height()
-    icon(now["icon"], 3, 20, 46, tone(now["tone"], now["day"]))
+def _fact_width(fact):
+    """Icon, value and unit (in the small style, so "12m/s" stays short)."""
+    w = 13 + width(fact[1])
+    if fact[2]:
+        with small_font():
+            w += 1 + width(fact[2])
+    return w
+
+
+def _fact(view):
+    """Under the high / low, on the big digits' baseline: the chance of rain,
+    the wind and the humidity in turn."""
+    facts = view["facts"]
+    if not facts:
+        return
+    base = BIG_Y + BIG_SIZE
+    x = W - 3
+    room = max(_fact_width(fact) for fact in facts)
+    screen.brush = BG
+    screen.draw(shapes.rectangle(x - room, base - 11, W - x + room, 14))
+    char, value, unit, key = facts[view["fact"]]
+    if unit:
+        with small_font():
+            text(unit, x, base - baseline_offset(), TONES[key], "right")
+            x -= width(unit) + 1
+    text(value, x, base - baseline_offset(), TONES[key], "right")
+    icon(char, x - width(value) - 13, base - 10, 10, TONES[key])
+
+
+def _hero(now, hilo, facts, unit):
+    icon(now["icon"], 5, 18, 42, tone(now["tone"], now["day"]))
     # the right column's widest line limits the big temperature: step down
     # from 38 until "-12°" and the like fit beside it
-    room = W - 3 - max(width(today["hilo"]), width(today["rain"] or "") + 13) - 6 - 53
+    room = W - 3 - max([width(hilo)] + [_fact_width(fact) for fact in facts]) - 6 - 53
     size = BIG_SIZE
     while size > 20 and big_width(now["temp"], size, unit) > room:
         size -= 2
-    # a smaller size keeps the baseline, so it still lines up with the rain
+    # a smaller size keeps the baseline, so it still lines up with the facts
     base = BIG_Y + BIG_SIZE
     big(now["temp"], 53, base - size, size, TEXT, unit)
-    # today's high / low and the rain chance span the big digits at full
-    # size: the high / low's cap top on the digits' top, the rain's baseline
+    # today's high / low and the facts (see _fact) span the big digits at full
+    # size: the high / low's cap top on the digits' top, the facts' baseline
     # on their baseline (fixed, so a shrunken "-40°F" cannot squeeze them)
     col = W - 3
     top = BIG_Y + BIG_SIZE * 3 // 8
-    text(today["hilo"], col, top - cap_offset(), TEXT, "right")
-    if today["rain"]:
-        ry = base - baseline_offset()
-        text(today["rain"], col, ry, TONES["rain"], "right")
-        icon("o", col - width(today["rain"]) - 13, base - 10, 10, TONES["rain"])
+    text(hilo, col, top - cap_offset(), TEXT, "right")
     # the weather in words under the big temperature
     text(fit(now["label"], W - 3 - 54), 54, STRIP_Y - line_height() - 2, TEXT)
-    # the data source, credited on every forecast screen (CC BY 4.0), small,
-    # at the top right of the hero above the high / low
-    with small_font("tiny"):
-        text(SOURCE, col, 19, MUTED, "right")
+
+
+CELL_H = FOOTER_Y - STRIP_Y - 1
+GLIDE_CELLS = (W + CELL_GAP) // CELL_PITCH + 1     # those that fit, and one coming in
 
 
 def _strip(slots, can_left, can_right):
-    with small_font():
-        _strip_cells(slots)
-    y, cell_h = STRIP_Y, H - STRIP_Y - 2
-    total = len(slots) * CELL_W + (len(slots) - 1) * CELL_GAP
+    total = len(slots) * CELL_PITCH - CELL_GAP
     x0 = (W - total) // 2
-    mid = y + cell_h // 2
+    with small_font():
+        for i, slot in enumerate(slots):
+            _cell(slot, x0 + i * CELL_PITCH, STRIP_Y)
+    mid = STRIP_Y + CELL_H // 2
     if can_left:
         _chevron(x0 - 3, mid, -1)
     if can_right:
         _chevron(x0 + total + 3, mid, 1)
 
 
-def _strip_cells(slots):
+def _strip_glide(slots, shift):
+    """The panel moved `shift` pixels to the left, with one cell more than fits."""
+    total = (len(slots) - 1) * CELL_PITCH - CELL_GAP
+    panel = screen.window((W - total) // 2, STRIP_Y, total, CELL_H)   # clips the cells
+    panel.brush = BG
+    panel.clear()
+    for i, image in enumerate(_cell_images(slots)):
+        panel.blit(image, i * CELL_PITCH - shift, 0)
+
+
+def _cell_images(slots):
+    """An image of each slot's cell; those that left the panel are drawn over."""
+    global screen
+    old = _glide["cells"]
+    keys = [tuple(sorted(slot.items())) for slot in slots]
+    cells = _glide["cells"] = {key: old[key] for key in keys if key in old}
+    used = list(cells.values())
+    spare = [image for image in _images if not any(image is u for u in used)]
+    for key, slot in zip(keys, slots):
+        if key in cells:
+            continue
+        image = cells[key] = spare.pop()
+        image.brush = BG
+        image.clear()
+        target, screen = screen, image      # the drawing functions use `screen`
+        try:
+            with small_font():
+                _cell(slot, 0, 0)
+        finally:
+            screen = target
+    return [cells[key] for key in keys]
+
+
+def _cell(slot, x, y):
     h = line_height()
-    y, cell_w, gap = STRIP_Y, CELL_W, CELL_GAP
-    cell_h = H - y - 2
-    total = len(slots) * cell_w + (len(slots) - 1) * gap
-    x0 = (W - total) // 2
+    cell_w, cell_h = CELL_W, CELL_H
     icon_size, pad = CELL_ICON, CELL_PAD
     # time at the top, temperature at the bottom, the icon centred between
     icon_y = y + (cell_h - icon_size) // 2 - 1
-    for i, slot in enumerate(slots):
-        x = x0 + i * (cell_w + gap)
-        box(x, y, cell_w, cell_h, CELL_NOW if slot["now"] else CELL)
-        cx = x + cell_w // 2
-        when = slot["when"]
-        if width(when) > cell_w - 2:
-            when = when.split(":")[0]
-        text(when, cx, y + pad, MUTED, "center")
-        icon(slot["icon"], cx - icon_size // 2, icon_y, icon_size, tone(slot["tone"], slot["day"]))
-        temp = slot["temp"]
-        if "/" in temp and width(temp) > cell_w - 2:
-            temp = temp.replace("°", "")        # "21°/12°" is too wide: "21/12"
-        if "/" in temp and width(temp) > cell_w - 2:
-            temp = temp.split("/")[0] + "°"     # "-5/-12" still is: the high only
-        text(temp, cx, y + cell_h - pad - h, TEXT, "center")
+    box(x, y, cell_w, cell_h, CELL_NOW if slot["now"] else CELL)
+    cx = x + cell_w // 2
+    when = slot["when"]
+    if width(when) > cell_w - 2:
+        when = when.split(":")[0]
+    text(when, cx, y + pad, MUTED, "center")
+    icon(slot["icon"], cx - icon_size // 2, icon_y, icon_size, tone(slot["tone"], slot["day"]))
+    temp = slot["temp"]
+    if "/" in temp and width(temp) > cell_w - 2:
+        temp = temp.replace("°", "")        # "21°/12°" is too wide: "21/12"
+    if "/" in temp and width(temp) > cell_w - 2:
+        temp = temp.split("/")[0] + "°"     # "-5/-12" still is: the high only
+    text(temp, cx, y + cell_h - pad - h, TEXT, "center")
 
 
 def _chevron(x, y, direction):
@@ -402,6 +557,7 @@ def _chevron(x, y, direction):
 
 def menu(view):
     """A scrolling list: view = {title, hint, rows: [(label, value)], selected, keys}."""
+    end_glide()
     screen.brush = BG
     screen.clear()
     h = line_height()

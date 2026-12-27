@@ -11,13 +11,16 @@ redesigned for the 2025 badge's smaller screen and memory.
 
 ## Features
 
-- **Today at a glance.** Current conditions in words, today's high and low and
-  chance of rain, and a strip of the next 4 hours (scroll through 24) or days (7).
+- **Today at a glance.** Current conditions in words, today's high and low, the
+  chance of rain, wind and humidity in turn, and a strip of the next 4 hours (scroll through 24) or days (7).
 - **Here + up to 4 cities.** "Here" comes from your public IP address
   ([freeipapi.com](https://freeipapi.com/)) and can be switched off. Cities are
   added on the badge from a built-in list of about 100.
 - **Auto switch.** The locations step by themselves from the moment the app
   opens; press UP or DOWN to stop, hold either for 1 s to start again.
+- **Auto scroll.** Hold C for 1 s and the hourly or daily strip glides by
+  as an endless loop; press A or C to stop. With auto switch on too, it
+  goes to the last slot, then on to the next location from Now / Today.
 - **°C or °F.**
 - **Light by day, dark by night, dim at bedtime.** The theme follows sunrise
   and sunset where you are (or stays light or dark), and each mode sets its
@@ -25,6 +28,8 @@ redesigned for the 2025 badge's smaller screen and memory.
 - **Readable on 160x120.** Text is Mona Sans Bold, whose strokes stay solid at
   small sizes; the big temperature has rounder digits built from Mona Sans.
 - **Works offline.** The last forecast and your settings live in `/state`.
+  Beside the Open-Meteo.com credit, a blinking dot means refreshing and a
+  steady × that the last refresh failed.
 - **One small request.** All locations come from one
   [Open-Meteo](https://open-meteo.com/) request, about 2 KB a location.
 
@@ -63,10 +68,10 @@ in the badge's own apps, A is left, B is select and C is right.
 
 | Button | Main screen | Settings |
 | --- | --- | --- |
-| A | One hour (or day) back; hold to scroll. On the first slot, hold 1 s to refresh | On a value row, the previous value. In a submenu, back |
+| A | One hour (or day) back. Hold 1 s: refresh | On a value row, the previous value. In a submenu, back |
 | B | Tap: switch hourly / daily. Hold 1 s: open the settings | Tap: choose the row. Hold 1 s: back; on the first screen, save and close |
-| C | One hour (or day) ahead; hold to scroll | On a value row, the next value. Elsewhere, open or choose |
-| UP / DOWN | Switch location. Auto switch is on when the app opens (AUTO in the header, a bar counts to the next switch, hidden at bedtime); a press stops it, holding 1 s starts it in that direction | Choose a row (hold to scroll) |
+| C | One hour (or day) ahead. Hold 1 s: smooth auto scroll, a slot every 1.5 s, on to Now / Today after the end; a tap of A or C stops it, holding A refreshes without stopping | On a value row, the next value. Elsewhere, open or choose |
+| UP / DOWN | Switch location. Auto switch is on when the app opens (AUTO in the header, a bar under it counts to the next switch, hidden at bedtime); a press stops it, holding 1 s starts it in that direction | Choose a row (hold to scroll) |
 | HOME | Back to the badge menu | |
 
 The settings screens label A, B and C right above the buttons, and show what
@@ -80,7 +85,7 @@ holding B does at the top right.
 | Bedtime from / until | The dim bedtime period; a tap moves 15 minutes, holding moves an hour at a time (default 23:00 to 07:00) |
 | Location | On / Off: the IP-based "Here". Off deletes the stored estimate |
 | Units | °C / °F. Only the big temperature shows the letter |
-| Auto switch | Seconds per location while auto switch runs: 10 (default), 20, 30, 60 |
+| Auto switch | Seconds per location while auto switch runs: 10 (default), 20, 30, 60. Not used during auto scroll, which switches at the end of the strip |
 | Auto bar | On (default) / Off: the bar under the header that counts to the next switch (the AUTO tag stays) |
 | Cities | Add (by region), move up, move down, remove; up to 4 |
 
@@ -120,6 +125,7 @@ seconds); it does nothing else.
 | --- | --- |
 | `weather/__init__.py` | App state, input, refresh scheduling and the view model |
 | `weather/net.py` | One refresh as a per-frame state machine: Wi-Fi, NTP, IP location, forecast |
+| `weather/memory.py` | Sets memory aside for HTTPS before anything else loads |
 | `weather/forecast.py` | Open-Meteo request and parsing, hourly and daily lookups |
 | `weather/settings.py`, `weather/buttons.py` | Settings menus; taps, repeats and long presses |
 | `weather/places.py`, `weather/catalog.py`, `weather/cities.py` | The city list, the cities offered, the starting list |
@@ -158,7 +164,9 @@ checks, no crash on bad data).
   presence, not your address.
 - On the badge, `/state/weather.json` holds the "Here" city, its rounded
   coordinates and the cached forecasts; `/state/weather_cfg.json` your
-  settings; `/state/weather_cities.json` your cities. Turning Location off
+  settings; `/state/weather_cities.json` your cities;
+  `/state/weather_log.json` when and why the last 8 failed refreshes failed
+  (no location). Turning Location off
   deletes the "Here" entry and stops the lookup.
 - The app sends no analytics and has no accounts.
 
@@ -168,6 +176,7 @@ checks, no crash on bad data).
 python3 -m unittest discover -s tests -v       # logic and settings tests, standard library only
 python3 -m pip install -r requirements-dev.txt  # Python 3.10+, only to rebuild the icon font
 python3 tools/build_weather_icons.py
+python3 tools/build_app_icon.py                 # the menu icon, pixel art; standard library only
 python3 tools/build_fonts.py MonaSans-Medium.ttf weather/digits.af       # from github/mona-sans
 python3 tools/build_fonts.py MonaSans-Bold.ttf weather/sans-bold.af --ascii
 ```

@@ -13,12 +13,14 @@ import json
 import clock
 import forecast
 import geo
+import memory
 import places
 
 MAX_FORECAST_BYTES = 32 * 1024    # a real response is about 1.4 KB a location
 MAX_GEO_BYTES = 4 * 1024          # a real response is about 0.4 KB
 CHUNK = 512
 WIFI_TIMEOUT_MS = 20000
+WIFI_AGAIN_MS = 2000              # at least this long between two tries to join
 
 WIFI, SYNC, GEO, FORECAST, DONE, FAILED = range(6)
 LABELS = {
@@ -38,8 +40,8 @@ except ImportError:  # desktop tests
 _ntp_done = False
 
 
-def read_limited(stream, limit):
-    """The whole body, but never more than `limit` bytes (ValueError if longer)."""
+def read_chunks(stream, limit):
+    """The body in pieces, but never more than `limit` bytes (ValueError if longer)."""
     parts = []
     size = 0
     while True:
@@ -50,16 +52,33 @@ def read_limited(stream, limit):
         if size > limit:
             raise ValueError("response too large")
         parts.append(chunk)
-    return b"".join(parts)
+    return parts
+
+
+def read_limited(stream, limit):
+    return b"".join(read_chunks(stream, limit))
 
 
 def get_json(url, limit):
-    gc.collect()
+    memory.release()        # room for TLS
+    try:
+        return _fetch_json(url, limit)
+    finally:
+        memory.reserve()
+
+
+def _fetch_json(url, limit):
     stream = urlopen(url)
     try:
-        body = read_limited(stream, limit)
+        parts = read_chunks(stream, limit)
     finally:
         stream.close()
+    # Five locations are about 10 KB: join them only once TLS has let go of its
+    # buffers, or there is no block of that size.
+    stream = None
+    gc.collect()
+    body = b"".join(parts)
+    parts = None
     return json.loads(body)
 
 
@@ -93,8 +112,11 @@ class Refresh:
         self.keys = []
         self.records = []
         self.error = None
+        self.detail = ""        # what went wrong and where, for the failure log
         self._started = ticks
         self._wlan = None
+        self._joins = 0
+        self._joined = ticks
         self._ticks = ticks
 
     @property
@@ -118,7 +140,7 @@ class Refresh:
                 self._step_forecast()
         except Exception as e:  # noqa: BLE001 - never crash the app on network trouble
             print("[weather] refresh failed:", repr(e))
-            self._fail("Network error")
+            self._fail("Network error", repr(e))
 
     def _step_wifi(self, ticks):
         if network is None:
@@ -131,11 +153,20 @@ class Refresh:
             self._wlan = network.WLAN(network.STA_IF)
             self._wlan.active(True)
             if not self._wlan.isconnected():
-                self._wlan.connect(*creds)
+                self._join(creds, ticks)
         if self._wlan.isconnected():
             self.state = SYNC
         elif ticks - self._started > WIFI_TIMEOUT_MS:
-            self._fail("No Wi-Fi")
+            self._fail("No Wi-Fi", "status %s, %d tries" % (self._wlan.status(), self._joins))
+        elif self._wlan.status() < 0 and ticks - self._joined >= WIFI_AGAIN_MS:
+            # Joining often fails once after a reset (3 times in 7 on the badge,
+            # after 3 s) and the radio does not try again by itself.
+            self._join(wifi_secrets(), ticks)
+
+    def _join(self, creds, ticks):
+        self._joins += 1
+        self._joined = ticks
+        self._wlan.connect(*creds)
 
     def _step_sync(self):
         global _ntp_done
@@ -176,6 +207,7 @@ class Refresh:
             clock.anchor(first["now"]["time"], self._ticks)
         self.state = DONE
 
-    def _fail(self, message):
+    def _fail(self, message, detail=""):
         self.error = message
+        self.detail = ("%s: %s" % (self.label, detail))[:80]
         self.state = FAILED
